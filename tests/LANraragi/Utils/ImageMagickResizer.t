@@ -12,6 +12,7 @@ use Cwd qw(getcwd);
 
 my $cwd = getcwd();
 require "$cwd/tests/mocks.pl";
+require "$cwd/tests/LANraragi/Utils/grayscale_pixels.pl";
 
 my $module = Test::MockModule->new('LANraragi::Utils::Logging');
 $module->redefine('get_logger', get_logger_mock());
@@ -54,5 +55,8 @@ note("testing thumbnail resizing");
     my $width = $img->Get('width');
     is($width, 500, "Thumbnail width is 500");
 }
+
+note("testing grayscale pixels");
+test_grayscale_pixels( LANraragi::Utils::ImageMagickResizer->new );
 
 done_testing();

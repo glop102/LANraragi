@@ -101,4 +101,30 @@ sub resize_thumbnail($self, $content, $quality, $use_hq, $format) {
     }
 }
 
+# Shrink an image to exactly $width x $height (ignoring aspect ratio) and return its pixels as raw
+# 8-bit grayscale bytes, row by row. Dies if the image can't be read.
+sub grayscale_pixels ( $self, $content, $width, $height ) {
+    require Image::Magick;
+    my $img = Image::Magick->new;
+
+    # Lets libjpeg decode JPEGs at up to 1/8 scale instead of full size. Other formats ignore it.
+    $img->Set( option => "jpeg:size=${width}x${height}" );
+
+    # ImageMagick returns errors as strings, codes 400 and up being errors rather than warnings
+    my $err = $img->BlobToImage($content);
+    die "ImageMagick couldn't read image: $err\n" if "$err" =~ /(\d+)/ && $1 >= 400;
+    $#$img = 0;    # first frame only
+
+    # Box: each output pixel is the plain average of its block of the page, like the libvips resizer
+    $err = $img->Resize( geometry => "${width}x${height}!", filter => "Box" );
+    die "ImageMagick couldn't resize image: $err\n" if "$err";
+
+    # Match libvips color conversion: convert to linear, make grayscale, then
+    # "Gray" for more accurate sRGB rounding
+    $img->Colorspace( colorspace => "LinearGray" );
+    $img->Colorspace( colorspace => "Gray" );
+
+    return ( $img->ImageToBlob( magick => 'GRAY', depth => 8 ) )[0];
+}
+
 1;
