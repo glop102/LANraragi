@@ -19,6 +19,8 @@ use warnings;
 use Exporter 'import';
 our @EXPORT_OK = qw(match_pages);
 
+use List::Util qw(max);
+
 # Number of set bits of every 16-bit value
 my @BITS = (0);
 $BITS[$_] = ( $_ & 1 ) + $BITS[ $_ >> 1 ] for 1 .. 0xffff;
@@ -32,11 +34,14 @@ sub _bits ($x) {
 #   $fingerprint, $archive, $page : one entry per page, in the same order: its fingerprint (a 64-bit
 #                                   integer), the number of its archive (from 0) and its page number
 #   $threshold  : max differing bits for two pages to match
+#   $max_common : a page whose matches span more than this many archives is boilerplate, and ignored
 #   $progress   : optional sub( $done, $total ), called now and then
 #
-# Returns every pair of archives with matching pages, as [ archive a, archive b, [ pages of a ], [ pages of b ] ]
-# with a < b. Page pair i is ( pages of a [i], pages of b [i] ), sorted.
-sub match_pages ( $fingerprint, $archive, $page, $threshold, $progress = undef ) {
+# Returns ( \@relations, \@common_pages ):
+#   relations    : every pair of archives with matching pages, as [ archive a, archive b, [ pages of a ],
+#                  [ pages of b ] ] with a < b. Page pair i is ( pages of a [i], pages of b [i] ), sorted.
+#   common_pages : per archive number, how many of its pages were ignored as boilerplate
+sub match_pages ( $fingerprint, $archive, $page, $threshold, $max_common, $progress = undef ) {
 
     # Pages with the same fingerprint, grouped: unique fingerprint u has pages @order[ $first[u] .. $first[u + 1] - 1 ]
     my @order = sort { $fingerprint->[$a] <=> $fingerprint->[$b] } 0 .. $#$fingerprint;
@@ -51,6 +56,22 @@ sub match_pages ( $fingerprint, $archive, $page, $threshold, $progress = undef )
 
     my $near = _near_fingerprints( \@unique, $threshold, $progress );
 
+    # Boilerplate: a fingerprint whose neighbourhood spans more than max_common archives (scanlator
+    # credits, blank templates...) is ignored. Its pages can never match, so they don't count against
+    # coverage either: common_pages tells the caller how many to leave out per archive.
+    my @common;
+    my @common_pages = (0) x ( 1 + max( -1, @$archive ) );
+    for my $u ( 0 .. $#unique ) {
+        my %archives;
+        for my $v ( $u, @{ $near->[$u] // [] } ) {
+            $archives{ $archive->[$_] } = 1 for $pages_of->($v);
+            last if keys %archives > $max_common;
+        }
+        next unless keys %archives > $max_common;
+        $common[$u] = 1;
+        $common_pages[ $archive->[$_] ]++ for $pages_of->($u);
+    }
+
     # Matching pages of different archives, per pair of archives x < y: "x,y" => [ [ page of x, page of y ], ... ]
     my %pairs;
     my $add_pairs = sub ( $p, $q ) {
@@ -59,11 +80,12 @@ sub match_pages ( $fingerprint, $archive, $page, $threshold, $progress = undef )
         push @{ $pairs{"$archive->[$p],$archive->[$q]"} }, [ $page->[$p], $page->[$q] ];
     };
     for my $u ( 0 .. $#unique ) {
+        next if $common[$u];
         my @pages = $pages_of->($u);
         for my $i ( 0 .. $#pages ) {
             $add_pairs->( $pages[$i], $_ ) for @pages[ $i + 1 .. $#pages ];
         }
-        for my $v ( grep { $_ > $u } @{ $near->[$u] // [] } ) {
+        for my $v ( grep { $_ > $u && !$common[$_] } @{ $near->[$u] // [] } ) {
             for my $p (@pages) { $add_pairs->( $p, $_ ) for $pages_of->($v) }
         }
     }
@@ -76,7 +98,7 @@ sub match_pages ( $fingerprint, $archive, $page, $threshold, $progress = undef )
     }
     @relations = sort { $a->[0] <=> $b->[0] || $a->[1] <=> $b->[1] } @relations;
 
-    return \@relations;
+    return ( \@relations, \@common_pages );
 }
 
 # For each unique fingerprint, the other ones at most $t bits away: $near[u] = [ v, ... ] (undef if none).

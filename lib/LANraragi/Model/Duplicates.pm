@@ -1,24 +1,35 @@
 package LANraragi::Model::Duplicates;
 
-# Library-wide duplicate detection using perceptual hashes of each archive's cover thumbnail.
+# Library-wide duplicate detection using perceptual hashes of every page of each archive.
 # The hashing/matching math lives in LANraragi::Utils::Duplicates; this module deals with
-# reading thumbnails and storing the groups in Redis.
+# reading archives, caching hashes in Redis, parallelism and progress reporting.
 
 use v5.36;
 
 use strict;
 use warnings;
 
+use Config;
+use MCE;
 use Time::HiRes qw(time);
-use Mojo::File;
-use Mojo::JSON qw(encode_json);
+use Mojo::JSON  qw(encode_json);
+use Archive::Libarchive::Peek;
 
 use LANraragi::Model::Config;
 use LANraragi::Utils::Logging    qw(get_logger);
+use LANraragi::Utils::Archive    qw(get_filelist extract_single_file is_cbw);
+use LANraragi::Utils::Path       qw(get_archive_path);
 use LANraragi::Utils::Resizer    qw(get_resizer);
-use LANraragi::Utils::Duplicates qw(DHASH_WIDTH DHASH_HEIGHT dhash_from_pixels find_cover_duplicates groups_from_relations);
+use LANraragi::Utils::Duplicates qw(
+  DHASH_WIDTH DHASH_HEIGHT
+  dhash_from_pixels find_relations groups_from_relations
+  serialize_hash_entry parse_hash_entry
+);
+
+use constant IS_UNIX => ( $Config{osname} ne 'MSWin32' );
 
 # Keys in the config database
+use constant HASHES_KEY => "LRR_DUPLICATE_HASHES";    # archive id => serialized page hashes
 use constant GROUPS_KEY => "LRR_DUPLICATE_GROUPS";    # group key => JSON array of archive ids
 
 sub _save_groups ( $redis_cfg, $groups ) {
@@ -29,49 +40,149 @@ sub _save_groups ( $redis_cfg, $groups ) {
     }
 }
 
-# Hash an archive's cover thumbnail. Returns undef if it has none yet or it is blank; dies if it can't be read.
-sub hash_cover ( $thumbdir, $id ) {
-    my $base = "$thumbdir/" . substr( $id, 0, 2 ) . "/$id";
-    my ($file) = grep { -e $_ } ( "$base.jpg", "$base.jxl" );
-    return unless $file;
-    return dhash_from_pixels( get_resizer()->grayscale_pixels( Mojo::File->new($file)->slurp, DHASH_WIDTH, DHASH_HEIGHT ) );
-}
-
-# Compare every archive's cover and replace the stored duplicate groups.
-sub scan ($threshold) {
+# Hash every page of an archive. Returns the serialized entry to store.
+sub hash_archive ( $redis, $id ) {
 
     my $logger   = get_logger( "Duplicates", "lanraragi" );
-    my $start    = time;
-    my $thumbdir = LANraragi::Model::Config->get_thumbdir;
+    my $file     = get_archive_path( $redis, $id );
+    my @filelist = get_filelist( $file, $id );
 
-    $logger->info("Starting duplicate scan (threshold = $threshold)");
+    # CBW pages are downloaded from remote servers: they're left out rather than hammering those
+    return serialize_hash_entry( scalar @filelist, (undef) x @filelist ) if is_cbw($file);
 
-    my $redis = LANraragi::Model::Config->get_redis;
-    my @ids   = $redis->keys('????????????????????????????????????????');
-    $redis->quit;
+    # undef for pages that are blank or can't be read
+    my $hash_page = sub ( $data, $name ) {
+        my $hash = eval { dhash_from_pixels( get_resizer()->grayscale_pixels( $data, DHASH_WIDTH, DHASH_HEIGHT ) ) };
+        $logger->debug("Couldn't hash page $name of $id: $@") if $@;
+        return $hash;
+    };
 
-    my ( %cover_by_id, $missing, $failed );
-    for my $id (@ids) {
-        my $hash = eval { hash_cover( $thumbdir, $id ) };
-        if ($@) {
-            $failed++;
-            $logger->warn("Couldn't read the cover thumbnail of $id: $@");
-        } elsif ( defined $hash ) {
-            $cover_by_id{$id} = $hash;
-        } else {
-            $missing++;
-        }
+    my @hashes;
+    if ( LANraragi::Utils::Archive::is_pdf($file) ) {
+
+        # PDF pages are rendered one by one
+        @hashes = map { $hash_page->( extract_single_file( $file, $_ ), $_ ) } @filelist;
+
+    } else {
+
+        # Read the whole archive in a single pass: extracting pages one at a time would
+        # re-read the archive from the start for every page, which is very slow for solid RAR/7z.
+        my %position;
+        @position{@filelist} = ( 0 .. $#filelist );
+        @hashes = (undef) x @filelist;
+
+        Archive::Libarchive::Peek->new( filename => $file )->iterate(
+            sub ( $path, $content, $entry ) {
+                my $i = $position{$path};
+                $hashes[$i] = $hash_page->( $content, $path ) if defined $i;
+            }
+        );
     }
-    my $hashed = time;
 
-    my $groups    = groups_from_relations( find_cover_duplicates( \%cover_by_id, $threshold ) );
+    return serialize_hash_entry( scalar @filelist, @hashes );
+}
+
+# Hash an archive and store its entry. Returns an error message if the archive couldn't be read.
+# Opens its own connections: it runs in forked workers.
+sub _hash_and_store ($id) {
+    my $redis = LANraragi::Model::Config->get_redis;
+    my $entry = eval { hash_archive( $redis, $id ) };
+    my $error = $@;
+    $redis->quit;
+    return $error || "Unknown error" unless defined $entry;
+
     my $redis_cfg = LANraragi::Model::Config->get_redis_config;
+    $redis_cfg->hset( HASHES_KEY, $id, $entry );
+    $redis_cfg->quit;
+    return "";
+}
+
+# Run a full scan and replace the stored duplicate groups. $job is the Minion job, which gets the
+# scan's progress as notes.
+sub scan ($job) {
+
+    my $logger = get_logger( "Duplicates", "lanraragi" );
+    my $start  = time;
+
+    $logger->info("Starting duplicate scan");
+
+    # Work out which archives need (re)hashing
+    my $redis     = LANraragi::Model::Config->get_redis;
+    my $redis_cfg = LANraragi::Model::Config->get_redis_config;
+    my @ids       = $redis->keys('????????????????????????????????????????');
+    my %existing  = $redis_cfg->hgetall(HASHES_KEY);
+    my %alive     = map { $_ => 1 } @ids;
+
+    my @stale = grep { !$alive{$_} } keys %existing;
+    $redis_cfg->hdel( HASHES_KEY, @stale ) if @stale;
+
+    # An entry is reused if it has the archive's current page count (when that's known)
+    my @todo;
+    for my $id (@ids) {
+        my ($stored) = parse_hash_entry( $existing{$id} );
+        my $pagecount = $redis->hget( $id, "pagecount" );
+        push @todo, $id unless defined $stored && ( !$pagecount || $pagecount == $stored );
+    }
+
+    # Don't carry these connections into forked workers
+    $redis->quit;
+    $redis_cfg->quit;
+
+    # Phase 1: hash pages
+    my ( $done, $failed ) = ( 0, 0 );
+    $job->note( phase => "hashing", processed => 0, total => scalar @todo, failed => 0 );
+
+    my $on_result = sub ( $id, $error ) {
+        $done++;
+        if ($error) {
+            $failed++;
+            $logger->warn("Couldn't hash archive $id for duplicate detection: $error");
+        }
+        $job->note( processed => $done, failed => $failed );
+    };
+
+    if ( @todo && IS_UNIX ) {
+
+        # Don't process images in this process before forking the workers: a forked copy inherits libvips'
+        # thread pool state but not its threads, and hangs on its first image. vips_init alone is fine.
+        my $mce = MCE->new(
+            max_workers => 'auto',
+            chunk_size  => 1,
+            user_func   => sub ( $mce, $chunk, $chunk_id ) {
+                MCE->gather( $chunk->[0], _hash_and_store( $chunk->[0] ) );
+            },
+
+            # Runs in the manager process, which owns the Minion job
+            gather => $on_result,
+        );
+        $mce->process( \@todo );
+        $mce->shutdown;
+    } else {
+
+        # libarchive does not support threading on Windows
+        $on_result->( $_, _hash_and_store($_) ) for @todo;
+    }
+
+    # Phase 2: compare
+    $redis_cfg = LANraragi::Model::Config->get_redis_config;
+    my %entries      = $redis_cfg->hgetall(HASHES_KEY);
+    my %hashes_by_id = map { my ( undef, @hashes ) = parse_hash_entry( $entries{$_} ); ( $_ => \@hashes ) } keys %entries;
+
+    $job->note( phase => "comparing", processed => 0, total => 0 );
+    my $duplicates = find_relations(
+        \%hashes_by_id,
+        progress => sub ( $done, $total ) {
+            $job->note( processed => $done, total => $total );
+        }
+    );
+
+    # Phase 3: save results, replacing the previous scan's
+    my $groups = groups_from_relations($duplicates);
     _save_groups( $redis_cfg, $groups );
     $redis_cfg->quit;
 
-    $logger->info(
-        sprintf "Duplicate scan done in %.1fs (covers %.1fs, matching %.1fs): %d groups from %d covers (%d archives without a usable cover, %d unreadable)",
-        time - $start, $hashed - $start, time - $hashed, scalar @$groups, scalar keys %cover_by_id, $missing // 0, $failed // 0 );
+    $logger->info( sprintf "Duplicate scan done in %.1fs: %d groups from %d archives (%d read, %d of them failed)",
+        time - $start, scalar @$groups, scalar @ids, scalar @todo, $failed );
 }
 
 1;

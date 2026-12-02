@@ -152,6 +152,8 @@
             [% c.lh("This page allows you to search for potential duplicates in your library.") %]<br>
             [% c.lh("Clicking \"Start searching\" will start a background job to scan the entire library for dupes.") %]<br>
             [% c.lh("After which, you can select which archives to delete, and then delete them in bulk.") %]<br>
+            [% c.lh("Every page of every archive is compared by how it looks, so re-encoded or resized copies are found too.") %]<br>
+            [% c.lh("Page fingerprints are saved, so later scans only need to read new archives. The first scan reads your whole library and can take a while.") %]<br>
         </p>
         <br>
         <div id="nodupes" style="display:none">
@@ -161,6 +163,8 @@
         <div id='processing' style='display:none'>
             <i class='fa fa-3x fa-compact-disc fa-spin' style='margin-top:8px' id='tag-spinner'></i>
             <h3>[% c.lh("Searching for duplicates...") %]</h3>
+            <p id="dupe-progress-text"></p>
+            <progress id="dupe-progress-bar" style="display:none; width:300px"></progress>
         </div>
         <button type="button" class="stdbtn find-duplicates">[% c.lh("Start searching for duplicates")%]</button>
         [% END %]

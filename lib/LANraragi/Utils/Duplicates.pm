@@ -13,10 +13,11 @@ use warnings;
 use Exporter 'import';
 our @EXPORT_OK = qw(
   DHASH_WIDTH DHASH_HEIGHT
-  dhash_from_pixels hamming_distance find_cover_duplicates groups_from_relations
+  default_settings dhash_from_pixels hamming_distance find_relations groups_from_relations
+  serialize_hash_entry parse_hash_entry
 );
 
-use List::Util qw(min max);
+use List::Util qw(min max uniq);
 
 use LANraragi::Utils::Duplicates::Matcher qw(match_pages);
 
@@ -27,6 +28,21 @@ use constant DHASH_HEIGHT => 8;
 # Pages whose brightest and darkest downscaled pixels are closer than this are considered blank.
 # Their hash would be (almost) all zeroes and match every other blank page.
 use constant FLAT_PAGE_RANGE => 8;
+
+# Version tag for stored hash entries, bump it if the hash computation or format ever changes.
+use constant HASH_FORMAT_VERSION => "dhash1";
+
+# A page found in more than this many archives is boilerplate (scanlator credits, blank templates...)
+# and ignored
+use constant MAX_COMMON => 10;
+
+# Scan settings:
+#   threshold : max differing bits for two pages to count as the same image
+#   coverage  : percentage (integer, 0-100) of an archive's usable pages that must match for it to
+#               count as "covered" by the other archive
+sub default_settings () {
+    return ( threshold => 6, coverage => 80 );
+}
 
 # Compute a 64-bit difference hash from raw 8-bit grayscale pixels (DHASH_WIDTH x DHASH_HEIGHT, row-major).
 # Returns a 16-character hex string, or undef if the page carries too little information (blank/flat).
@@ -54,20 +70,74 @@ sub hamming_distance ( $h1, $h2 ) {
     return unpack( '%32b*', pack( 'H16', $h1 ) ^. pack( 'H16', $h2 ) );
 }
 
-# Find archives whose covers are at most $threshold bits apart.
+# Stored format: "dhash1;<archive page count>;<hash>,<hash>,-,..." with one entry per page, in reading order.
+# "-" marks a page without a hash: blank, unreadable, or a page of a CBW.
+sub serialize_hash_entry ( $pagecount, @hashes ) {
+    return join( ";", HASH_FORMAT_VERSION, $pagecount, join( ",", map { $_ // "-" } @hashes ) );
+}
+
+# Returns ( pagecount, @hashes ) or an empty list if the entry is missing/outdated.
+# Unusable pages come back as undef.
+sub parse_hash_entry ($entry) {
+    return () unless defined $entry;
+    my ( $version, $pagecount, $list ) = split( /;/, $entry, 3 );
+    return () unless defined $version && $version eq HASH_FORMAT_VERSION && defined $list;
+    my @hashes = map { $_ eq "-" ? undef : $_ } split( /,/, $list );
+    return ( $pagecount, @hashes );
+}
+
+# Find duplicate archives: archives that share pages, each covered by the other.
 #
-#   $cover_by_id : { archive_id => hex hash of its cover }
+#   $hashes_by_id : { archive_id => [ hex hash or undef, ... ] }, one entry per page in reading order
+#   %opts:
+#     threshold, coverage => the scan settings (see default_settings; missing ones get their default)
+#     progress    => optional sub( $done, $total ), called now and then
 #
 # Returns the duplicate pairs: [ [ a, b ], ... ] with a lt b.
-sub find_cover_duplicates ( $cover_by_id, $threshold ) {
+sub find_relations ( $hashes_by_id, %opts ) {
+
+    my %settings = ( default_settings(), %opts );
 
     # The matcher numbers archives; they're numbered in ID order, so comparing numbers orders pairs like comparing IDs.
-    my @ids = sort keys %$cover_by_id;
-    no warnings 'portable';    # hex() above 0xffffffff, fine on 64-bit Perls
-    my @fingerprint = map { hex $cover_by_id->{$_} } @ids;
+    my @ids = sort keys %$hashes_by_id;
+    my ( @fingerprint, @archive, @page );
+    my @usable = (0) x @ids;    # per archive, the pages with a hash: the ones that count for coverage
+    for my $n ( 0 .. $#ids ) {
+        my $hashes = $hashes_by_id->{ $ids[$n] };
+        for my $p ( 1 .. @$hashes ) {
+            my $hash = $hashes->[ $p - 1 ] // next;
+            $usable[$n]++;
 
-    my $relations = match_pages( \@fingerprint, [ 0 .. $#ids ], [ (1) x @ids ], $threshold );
-    return [ map { [ @ids[ $_->[0], $_->[1] ] ] } @$relations ];
+            no warnings 'portable';    # hex() above 0xffffffff, fine on 64-bit Perls
+            push @fingerprint, hex $hash;
+            push @archive,     $n;
+            push @page,        $p;
+        }
+    }
+
+    my ( $relations, $common_pages ) =
+      match_pages( \@fingerprint, \@archive, \@page, $settings{threshold}, MAX_COMMON, $opts{progress} );
+
+    # Boilerplate pages can never match, so they don't count against coverage either
+    $usable[$_] -= $common_pages->[$_] for 0 .. $#$common_pages;
+
+    my @duplicates;
+    for my $rel (@$relations) {
+        my ( $x, $y, $pages_x, $pages_y ) = @$rel;
+
+        # A page can match several near-identical pages of the other archive. Each page counts once, and
+        # the archive with fewer matched pages sets the count for both: 50 pages all matching the same
+        # 20 pages are 20 matches.
+        my $matched = min( scalar uniq(@$pages_x), scalar uniq(@$pages_y) );
+
+        # Both archives are covered when the bigger one is.
+        # Compared in integers: as a fraction, 0.56 * 25 is 14.000000000000002 and 14 pages wouldn't do
+        next unless $matched * 100 >= $settings{coverage} * max( $usable[$x], $usable[$y] );
+
+        push @duplicates, [ @ids[ $x, $y ] ];
+    }
+
+    return \@duplicates;
 }
 
 # Build duplicate groups (connected archives) from duplicate pairs [ a, b ].

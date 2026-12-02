@@ -26,6 +26,7 @@ Duplicates.initializeAll = function () {
         // If we are searching for duplicates, show the processing message
         $(".find-duplicates").hide();
         $("#processing").show();
+        Duplicates.showProgress(null);
 
         Duplicates.pollMinionJob(dupeMinionJob);
     }
@@ -43,14 +44,15 @@ Duplicates.initializeAll = function () {
 
 /**
  * Sends a POST request to queue a find_duplicates job,
- * detecting archive duplicates based on their thumbnail hashes.
+ * detecting archive duplicates by comparing their pages.
  */
 Duplicates.findDuplicates = function () {
 
     $(".find-duplicates").hide();
     $("#processing").show();
+    Duplicates.showProgress(null);
 
-    Server.callAPI("/api/minion/find_duplicates/queue?args=[5]&priority=0", "POST",
+    Server.callAPI("/api/minion/find_duplicates/queue?args=[]&priority=0", "POST",
         "Queued up a job to find duplicates! Stay tuned for updates or check the Minion console.",
         I18N.MinionSendError,
         (data) => {
@@ -61,6 +63,28 @@ Duplicates.findDuplicates = function () {
             Duplicates.pollMinionJob(data.job);
         },
     );
+};
+
+/**
+ * Shows the progress of the running find_duplicates job.
+ * @param {*} notes The job's notes, or null while it hasn't started
+ */
+Duplicates.showProgress = function (notes) {
+    const bar = $("#dupe-progress-bar");
+    if (!notes || !notes.phase) {
+        $("#dupe-progress-text").text(I18N.DupeWaiting);
+        bar.hide();
+        return;
+    }
+
+    const processed = notes.processed || 0;
+    const total = notes.total || 0;
+    $("#dupe-progress-text").text(notes.phase === "hashing" ? I18N.DupeHashing(processed, total, notes.failed || 0) : I18N.DupeComparing);
+
+    // Without a total yet, a bar with no value shows as busy
+    if (total > 0) bar.attr("max", total).val(processed);
+    else bar.removeAttr("value");
+    bar.show();
 };
 
 Duplicates.pollMinionJob = function (job) {
@@ -82,10 +106,13 @@ Duplicates.pollMinionJob = function (job) {
                 window.location.reload();
             }
         },
-        (error) => {
-            $(".find-duplicates").prop("disabled", false);
-            LRR.showErrorToast(I18N.MinionCheckError, error);
+        () => {
+            // The scan failed or was refused (checkJobStatus already shows why): offer to start one again
+            localStorage.removeItem("dupeMinionJob");
+            $(".find-duplicates").prop("disabled", false).show();
+            $("#processing").hide();
         },
+        Duplicates.showProgress,
     );
 };
 
