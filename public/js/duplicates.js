@@ -25,6 +25,7 @@ Duplicates.initializeAll = function () {
     if (dupeMinionJob !== null) {
         // If we are searching for duplicates, show the processing message
         $(".find-duplicates").hide();
+        $("#dupe-settings").hide();
         $("#processing").show();
         Duplicates.showProgress(null);
 
@@ -48,11 +49,16 @@ Duplicates.initializeAll = function () {
  */
 Duplicates.findDuplicates = function () {
 
+    // The server falls back to its defaults for anything that isn't a number
+    const settings = ["#dupe-threshold", "#dupe-coverage"].map((input) => $(input).val());
+    const args = encodeURIComponent(JSON.stringify(settings));
+
     $(".find-duplicates").hide();
+    $("#dupe-settings").hide();
     $("#processing").show();
     Duplicates.showProgress(null);
 
-    Server.callAPI("/api/minion/find_duplicates/queue?args=[]&priority=0", "POST",
+    Server.callAPI(`/api/minion/find_duplicates/queue?args=${args}&priority=0`, "POST",
         "Queued up a job to find duplicates! Stay tuned for updates or check the Minion console.",
         I18N.MinionSendError,
         (data) => {
@@ -110,6 +116,7 @@ Duplicates.pollMinionJob = function (job) {
             // The scan failed or was refused (checkJobStatus already shows why): offer to start one again
             localStorage.removeItem("dupeMinionJob");
             $(".find-duplicates").prop("disabled", false).show();
+            $("#dupe-settings").show();
             $("#processing").hide();
         },
         Duplicates.showProgress,

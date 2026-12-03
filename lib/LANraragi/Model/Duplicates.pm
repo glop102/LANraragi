@@ -2,7 +2,7 @@ package LANraragi::Model::Duplicates;
 
 # Library-wide duplicate detection using perceptual hashes of every page of each archive.
 # The hashing/matching math lives in LANraragi::Utils::Duplicates; this module deals with
-# reading archives, caching hashes in Redis, parallelism and progress reporting.
+# reading archives, caching hashes in Redis, parallelism, progress reporting and scan settings.
 
 use v5.36;
 
@@ -12,7 +12,8 @@ use warnings;
 use Config;
 use MCE;
 use Time::HiRes qw(time);
-use Mojo::JSON  qw(encode_json);
+use Mojo::JSON  qw(encode_json decode_json);
+use List::Util  qw(min max);
 use Archive::Libarchive::Peek;
 
 use LANraragi::Model::Config;
@@ -22,15 +23,41 @@ use LANraragi::Utils::Path       qw(get_archive_path);
 use LANraragi::Utils::Resizer    qw(get_resizer);
 use LANraragi::Utils::Duplicates qw(
   DHASH_WIDTH DHASH_HEIGHT
-  dhash_from_pixels find_relations groups_from_relations
+  default_settings dhash_from_pixels find_relations groups_from_relations
   serialize_hash_entry parse_hash_entry
 );
 
 use constant IS_UNIX => ( $Config{osname} ne 'MSWin32' );
 
 # Keys in the config database
-use constant HASHES_KEY => "LRR_DUPLICATE_HASHES";    # archive id => serialized page hashes
-use constant GROUPS_KEY => "LRR_DUPLICATE_GROUPS";    # group key => JSON array of archive ids
+use constant HASHES_KEY   => "LRR_DUPLICATE_HASHES";      # archive id => serialized page hashes
+use constant GROUPS_KEY   => "LRR_DUPLICATE_GROUPS";      # group key => JSON array of archive ids
+use constant LASTSCAN_KEY => "LRR_DUPLICATE_LASTSCAN";    # JSON summary of the last finished scan
+
+use constant SETTINGS_LIMITS => {
+    threshold => [ 0,  10 ],
+    coverage  => [ 50, 100 ],
+};
+
+# Scan settings from the job's arguments: whole numbers, brought within SETTINGS_LIMITS.
+# Anything else gets the default.
+sub sanitize_settings (%in) {
+    my %out = default_settings();
+    for my $key ( keys %out ) {
+        next unless ( $in{$key} // "" ) =~ /^\d+$/;
+        my ( $min, $max ) = @{ SETTINGS_LIMITS->{$key} };
+        $out{$key} = max( $min, min( $max, $in{$key} ) );
+    }
+    return %out;
+}
+
+# Summary of the last finished scan, or undef.
+sub get_last_scan () {
+    my $redis = LANraragi::Model::Config->get_redis_config;
+    my $json  = $redis->get(LASTSCAN_KEY);
+    $redis->quit;
+    return $json ? decode_json($json) : undef;
+}
 
 sub _save_groups ( $redis_cfg, $groups ) {
     $redis_cfg->del(GROUPS_KEY);
@@ -97,14 +124,15 @@ sub _hash_and_store ($id) {
     return "";
 }
 
-# Run a full scan and replace the stored duplicate groups. $job is the Minion job, which gets the
-# scan's progress as notes.
-sub scan ($job) {
+# Run a full scan with the given settings (see sanitize_settings), and replace the stored duplicate groups
+# and the summary of the last scan. $job is the Minion job, which gets the scan's progress as notes.
+sub scan ( $job, %settings ) {
 
     my $logger = get_logger( "Duplicates", "lanraragi" );
+    my %s      = sanitize_settings(%settings);
     my $start  = time;
 
-    $logger->info("Starting duplicate scan");
+    $logger->info("Starting duplicate scan (threshold $s{threshold}, $s{coverage}% coverage)");
 
     # Work out which archives need (re)hashing
     my $redis     = LANraragi::Model::Config->get_redis;
@@ -165,12 +193,19 @@ sub scan ($job) {
 
     # Phase 2: compare
     $redis_cfg = LANraragi::Model::Config->get_redis_config;
-    my %entries      = $redis_cfg->hgetall(HASHES_KEY);
-    my %hashes_by_id = map { my ( undef, @hashes ) = parse_hash_entry( $entries{$_} ); ( $_ => \@hashes ) } keys %entries;
+    my %entries = $redis_cfg->hgetall(HASHES_KEY);
+
+    my %hashes_by_id;
+    my $no_usable_pages = 0;
+    for my $id ( keys %entries ) {
+        my ( undef, @hashes ) = parse_hash_entry( $entries{$id} );
+        $no_usable_pages++ unless grep { defined } @hashes;
+        $hashes_by_id{$id} = \@hashes;
+    }
 
     $job->note( phase => "comparing", processed => 0, total => 0 );
     my $duplicates = find_relations(
-        \%hashes_by_id,
+        \%hashes_by_id, %s,
         progress => sub ( $done, $total ) {
             $job->note( processed => $done, total => $total );
         }
@@ -179,6 +214,15 @@ sub scan ($job) {
     # Phase 3: save results, replacing the previous scan's
     my $groups = groups_from_relations($duplicates);
     _save_groups( $redis_cfg, $groups );
+
+    my %summary = (
+        finished_at       => time,
+        duration          => sprintf( "%.1f", time - $start ),
+        archives_hashed   => @todo - $failed,
+        archives_failed   => $failed,
+        archives_no_pages => $no_usable_pages,
+    );
+    $redis_cfg->set( LASTSCAN_KEY, encode_json( \%summary ) );
     $redis_cfg->quit;
 
     $logger->info( sprintf "Duplicate scan done in %.1fs: %d groups from %d archives (%d read, %d of them failed)",
