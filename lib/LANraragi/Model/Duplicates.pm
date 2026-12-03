@@ -3,7 +3,7 @@ package LANraragi::Model::Duplicates;
 # Library-wide duplicate detection using perceptual hashes of every page of each archive.
 # The hashing/matching math lives in LANraragi::Utils::Duplicates; this module deals with
 # reading archives, caching hashes in Redis, parallelism, progress reporting, scan settings, and
-# storing the duplicate pairs found and the pairs the user chose to ignore.
+# storing the duplicate and contained pairs found, and the pairs the user chose to ignore.
 
 use v5.36;
 
@@ -33,6 +33,7 @@ use constant IS_UNIX => ( $Config{osname} ne 'MSWin32' );
 # Keys in the config database
 use constant HASHES_KEY     => "LRR_DUPLICATE_HASHES";        # archive id => serialized page hashes
 use constant DUPLICATES_KEY => "LRR_DUPLICATE_DUPLICATES";    # set of "idA,idB" (idA lt idB): the last scan's duplicate pairs
+use constant CONTAINED_KEY  => "LRR_DUPLICATE_CONTAINED";     # "contained id,containing id" => JSON: the last scan's contained pairs
 use constant LASTSCAN_KEY   => "LRR_DUPLICATE_LASTSCAN";      # JSON summary of the last finished scan
 use constant IGNORED_KEY    => "LRR_DUPLICATE_IGNORED";       # set of "idA,idB" (idA lt idB): pairs the user chose to ignore
 use constant OLD_GROUPS_KEY => "LRR_DUPLICATE_GROUPS";        # groups stored by older versions, deleted by the next scan
@@ -83,19 +84,42 @@ sub get_groups () {
     return groups_from_relations( [ grep { $exists->{ $_->[0] } && $exists->{ $_->[1] } } @pairs ] );
 }
 
+# Contained pairs to show, sorted: the last scan's (see find_relations) without the ignored ones or the
+# ones with an archive deleted since.
+sub get_contained () {
+    my $redis_cfg = LANraragi::Model::Config->get_redis_config;
+    my %stored    = $redis_cfg->hgetall(CONTAINED_KEY);
+    my %ignored   = map { $_ => 1 } $redis_cfg->smembers(IGNORED_KEY);
+    $redis_cfg->quit;
+
+    my $exists = _existing( map { split /,/ } keys %stored );
+    my @contained;
+    for my $key ( sort keys %stored ) {
+        my ( $id, $parent ) = split /,/, $key;
+        next if $ignored{ _pair( $id, $parent ) };
+        push @contained, { a => $id, b => $parent, %{ decode_json( $stored{$key} ) } } if $exists->{$id} && $exists->{$parent};
+    }
+    return \@contained;
+}
+
 # Forget the last scan's results. Page hashes and ignored pairs are kept.
 sub clear_results () {
     my $redis = LANraragi::Model::Config->get_redis_config;
-    $redis->del( DUPLICATES_KEY, OLD_GROUPS_KEY );
+    $redis->del( DUPLICATES_KEY, CONTAINED_KEY, OLD_GROUPS_KEY );
     $redis->quit;
 }
 
-# Store a scan's duplicate pairs (from find_relations), replacing the previous ones in one transaction,
-# and drop the groups of older versions.
-sub _save_results ( $redis_cfg, $duplicates ) {
+# Store a scan's duplicate and contained pairs (from find_relations), replacing the previous ones in one
+# transaction, and drop the groups of older versions.
+sub _save_results ( $redis_cfg, $duplicates, $contained ) {
     $redis_cfg->multi;
-    $redis_cfg->del( DUPLICATES_KEY, OLD_GROUPS_KEY );
+    $redis_cfg->del( DUPLICATES_KEY, CONTAINED_KEY, OLD_GROUPS_KEY );
     $redis_cfg->sadd( DUPLICATES_KEY, map { join( ",", @$_ ) } @$duplicates ) if @$duplicates;
+    for my $rel (@$contained) {
+        my %stored = %$rel;
+        my $key    = join( ",", delete @stored{qw(a b)} );
+        $redis_cfg->hset( CONTAINED_KEY, $key, encode_json( \%stored ) );
+    }
     $redis_cfg->exec;
 }
 
@@ -188,7 +212,7 @@ sub _hash_and_store ($id) {
     return "";
 }
 
-# Run a full scan with the given settings (see sanitize_settings), and replace the stored duplicate pairs
+# Run a full scan with the given settings (see sanitize_settings), and replace the stored pairs
 # and the summary of the last scan. $job is the Minion job, which gets the scan's progress as notes.
 sub scan ( $job, %settings ) {
 
@@ -268,7 +292,7 @@ sub scan ( $job, %settings ) {
     }
 
     $job->note( phase => "comparing", processed => 0, total => 0 );
-    my $duplicates = find_relations(
+    my ( $duplicates, $contained ) = find_relations(
         \%hashes_by_id, %s,
         progress => sub ( $done, $total ) {
             $job->note( processed => $done, total => $total );
@@ -276,7 +300,7 @@ sub scan ( $job, %settings ) {
     );
 
     # Phase 3: save results, replacing the previous scan's
-    _save_results( $redis_cfg, $duplicates );
+    _save_results( $redis_cfg, $duplicates, $contained );
 
     my %summary = (
         finished_at       => time,
@@ -288,8 +312,8 @@ sub scan ( $job, %settings ) {
     $redis_cfg->set( LASTSCAN_KEY, encode_json( \%summary ) );
     $redis_cfg->quit;
 
-    $logger->info( sprintf "Duplicate scan done in %.1fs: %d duplicate pairs from %d archives (%d read, %d of them failed)",
-        time - $start, scalar @$duplicates, scalar @ids, scalar @todo, $failed );
+    $logger->info( sprintf "Duplicate scan done in %.1fs: %d duplicate and %d contained pairs from %d archives (%d read, %d of them failed)",
+        time - $start, scalar @$duplicates, scalar @$contained, scalar @ids, scalar @todo, $failed );
 }
 
 1;

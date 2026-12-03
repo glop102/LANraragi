@@ -19,6 +19,7 @@ Duplicates.initializeAll = function () {
     $(document).on("click.delete-archive", ".delete-archive", Duplicates.deleteArchive);
     $(document).on("click.delete-selected", ".delete-selected", Duplicates.deleteArchives);
     $(document).on("click.not-duplicate", ".not-duplicate", Duplicates.markNotDuplicate);
+    $(document).on("click.not-contained", ".not-contained", Duplicates.markNotContained);
     $(document).on("click.undo-ignore", ".undo-ignore", Duplicates.undoIgnore);
 
     let dupeMinionJob = localStorage.getItem("dupeMinionJob");
@@ -126,10 +127,13 @@ Duplicates.pollMinionJob = function (job) {
  * Takes archives off the page once they were deleted or marked: their rows go, and their group once a
  * single archive is left in it. The archives left stay together until the page is reloaded, even if a
  * removed one was all that linked them.
+ * On the Contained tab a group is a parent and the archives contained in it: it also goes with its
+ * parent.
  * @param {*} rows The archives' rows
  */
 Duplicates.removeRows = function (rows) {
     const groups = rows.closest(".dupe-group");
+    rows.filter(".dupe-parent-row").closest(".dupe-group").remove();
     rows.remove();
     groups.filter((_, group) => $(group).find("tr[data-id]").length < 2).remove();
     // The template stripes rows by their position: stripe the rows left again
@@ -236,6 +240,15 @@ Duplicates.markNotDuplicate = function (event) {
     Duplicates.postIgnore(false, row.attr("data-id"), others, () => Duplicates.removeRows(row));
 };
 
+/**
+ * Stop listing the clicked archive as contained in the parent it's under.
+ */
+Duplicates.markNotContained = function (event) {
+    const row = $(event.currentTarget).closest("tr");
+    const parent = row.siblings(".dupe-parent-row").attr("data-id");
+    Duplicates.postIgnore(false, row.attr("data-id"), [parent], () => Duplicates.removeRows(row));
+};
+
 Duplicates.undoIgnore = function (event) {
     const { a, b } = event.currentTarget.dataset;
     // Undoing can join groups again, which only the server can work out
@@ -243,7 +256,7 @@ Duplicates.undoIgnore = function (event) {
 };
 
 Duplicates.deleteArchive = function (event) {
-    const row = $(event.currentTarget).closest("tr");
+    const id = $(event.currentTarget).closest("tr").attr("data-id");
     LRR.showPopUp({
         text: I18N.ConfirmArchiveDeletion,
         icon: "warning",
@@ -254,7 +267,8 @@ Duplicates.deleteArchive = function (event) {
         confirmButtonColor: "#d33",
     }).then((result) => {
         if (result.isConfirmed) {
-            Server.deleteArchive(row.attr("data-id"), () => Duplicates.removeRows(row));
+            // Every row of the archive: on the Contained tab it can be in several parents
+            Server.deleteArchive(id, () => Duplicates.removeRows($(`tr[data-id='${id}']`)));
         }
     });
 };

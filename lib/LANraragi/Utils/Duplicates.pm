@@ -80,14 +80,23 @@ sub parse_hash_entry ($entry) {
     return ( $pagecount, @hashes );
 }
 
-# Find duplicate archives: archives that share pages, each covered by the other.
+# Find archives that share pages: duplicates, and archives contained in a bigger one.
 #
 #   $hashes_by_id : { archive_id => [ hex hash or undef, ... ] }, one entry per page in reading order
 #   %opts:
 #     threshold, coverage => the scan settings (see default_settings; missing ones get their default)
 #     progress    => optional sub( $done, $total ), called now and then
 #
-# Returns the duplicate pairs: [ [ a, b ], ... ] with a lt b.
+# An archive is covered by another one when enough of its pages (the coverage setting) match pages of the
+# other. Related pairs are of two kinds:
+#   duplicate : both archives are covered by each other
+#   contained : one archive is covered by the other, but not the other way around
+# Pairs where pages match but neither archive is covered (partial overlaps) aren't reported.
+#
+# Returns ( \@duplicates, \@contained ):
+#   duplicates : [ a, b ] pairs with a lt b
+#   contained  : { a, b, usable, matched } with a the contained archive and b the one it's in,
+#                a's usable pages and how many of them matched
 sub find_relations ( $hashes_by_id, %opts ) {
 
     my %settings = ( default_settings(), %opts );
@@ -115,7 +124,7 @@ sub find_relations ( $hashes_by_id, %opts ) {
     # Boilerplate pages can never match, so they don't count against coverage either
     $usable[$_] -= $common_pages->[$_] for 0 .. $#$common_pages;
 
-    my @duplicates;
+    my ( @duplicates, @contained );
     for my $rel (@$relations) {
         my ( $x, $y, $pages_x, $pages_y ) = @$rel;
 
@@ -124,14 +133,20 @@ sub find_relations ( $hashes_by_id, %opts ) {
         # 20 pages are 20 matches.
         my $matched = min( scalar uniq(@$pages_x), scalar uniq(@$pages_y) );
 
-        # Both archives are covered when the bigger one is.
         # Compared in integers: as a fraction, 0.56 * 25 is 14.000000000000002 and 14 pages wouldn't do
-        next unless $matched * 100 >= $settings{coverage} * max( $usable[$x], $usable[$y] );
+        my ( $covered_x, $covered_y ) = map { $matched * 100 >= $settings{coverage} * $usable[$_] } $x, $y;
+        if ( $covered_x && $covered_y ) {
+            push @duplicates, [ @ids[ $x, $y ] ];
+            next;
+        }
 
-        push @duplicates, [ @ids[ $x, $y ] ];
+        # Only one of them covered: it's contained in the other
+        next unless $covered_x || $covered_y;
+        my ( $in, $parent ) = $covered_x ? ( $x, $y ) : ( $y, $x );
+        push @contained, { a => $ids[$in], b => $ids[$parent], usable => $usable[$in], matched => $matched };
     }
 
-    return \@duplicates;
+    return ( \@duplicates, \@contained );
 }
 
 # Build duplicate groups (connected archives) from duplicate pairs [ a, b ].

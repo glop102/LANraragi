@@ -91,6 +91,56 @@
     .dupe-ignored summary {
         cursor: pointer;
     }
+
+    .dupe-tabs {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 4px;
+        margin: 8px 0 16px 0;
+    }
+
+    /* Links styled as .stdbtn: themes give it a fixed height, so center the text like a <button> does */
+    .dupe-tab {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        text-decoration: none;
+    }
+
+    .dupe-tab.active {
+        font-weight: bold;
+        text-decoration: underline;
+    }
+
+    .dupe-panel {
+        max-width: 1100px;
+        margin: 0 auto;
+        text-align: left;
+    }
+
+    /* Contained tab: a parent and the archives contained in it underneath */
+    .dupe-parent-row {
+        font-weight: bold;
+    }
+
+    .dupe-child td:first-child {
+        padding-left: 24px;
+    }
+
+    /* Numbers and buttons take only the room they need, the title gets the rest */
+    .dupe-contained td:nth-child(n+2), .dupe-contained th:nth-child(n+2) {
+        width: 1%;
+        white-space: nowrap;
+        padding: 0 8px;
+    }
+
+    /* Themes give .stdbtn a wide min-width, too much for two buttons next to the numbers */
+    .dupe-contained .stdbtn {
+        min-width: 0;
+        padding: 0 8px;
+    }
+
 </style>
 
 [%# Archive title linking to the reader, with its thumbnail as a tooltip (buildImageTooltip shows the <div> after the link) %]
@@ -111,6 +161,13 @@
         <p id="last-scan">[% c.lh("Last scan: [_1] ([_2] seconds). [_3] newly read, [_4] failed, [_5] with no usable pages.", last_scan.finished_at_str, last_scan.duration, last_scan.archives_hashed, last_scan.archives_failed, last_scan.archives_no_pages) %]</p>
         [% END %]
 
+        [%# Each tab is its own page load, with only its results %]
+        <div class="dupe-tabs">
+            [% FOREACH t IN [ ["duplicates", c.lh("Duplicates")], ["contained", c.lh("Contained")] ] %]
+            <a class="stdbtn dupe-tab[% IF tab == t.0 %] active[% END %]" href="[% c.url_for("/duplicates") %]?tab=[% t.0 %]">[% t.1 %] ([% counts.${t.0} %])</a>
+            [% END %]
+        </div>
+
         [% IF ignored.size %]
         <details class="dupe-ignored">
             <summary>[% c.lh("[_1] ignored pair(s)", ignored.size) %]</summary>
@@ -128,7 +185,7 @@
         </details>
         [% END %]
 
-        [% IF duplicates.size %]
+        [% IF tab == "duplicates" && duplicates.size %]
         <!-- Dupes were found, we can just clear the localStorage pref if it was still there -->
         <script>localStorage.removeItem("dupeMinionJob");</script>
         <p>
@@ -205,14 +262,63 @@
         </div>
         [% END %]
 
-        <button type="button" class="stdbtn clear-duplicates">[% c.lh("Search for duplicates again")%]</button>
+        [% ELSIF tab == "contained" && has_results %]
+        <div class="dupe-panel">
+        [% IF parents.size %]
+            <p>[% c.lh("Each archive below has most of its pages inside the proposed parent above it, like a chapter that is also part of a volume. Nothing is deleted unless you ask for it.") %]</p>
+
+            [% FOREACH parent IN parents %]
+            <div class="dupe-group">
+            <table class="itg dupe-contained">
+                <thead>
+                    <tr>
+                        <th>[% c.lh("Title") %]</th>
+                        <th>[% c.lh("Pages") %]</th>
+                        <th>[% c.lh("Filesize") %]</th>
+                        <th>[% c.lh("Pages in parent") %]</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr class="dupe-parent-row" data-id="[% parent.archive.arcid %]">
+                        <td>[% INCLUDE archive_link archive = parent.archive %]</td>
+                        <td>[% parent.archive.pagecount %]</td>
+                        [% size_mb = parent.archive.arcsize / (1024 * 1024) %]
+                        <td>[% size_mb FILTER format('%.2f') %] MB</td>
+                        <td></td>
+                        <td></td>
+                    </tr>
+                    [% FOREACH child IN parent.children %]
+                    <tr class="dupe-child" data-id="[% child.archive.arcid %]">
+                        <td>[% INCLUDE archive_link archive = child.archive %]</td>
+                        <td>[% child.archive.pagecount %]</td>
+                        [% size_mb = child.archive.arcsize / (1024 * 1024) %]
+                        <td>[% size_mb FILTER format('%.2f') %] MB</td>
+                        <td>[% c.lh("[_1] of [_2]", child.matched, child.usable) %]</td>
+                        <td>
+                            <button type="button" class="stdbtn not-contained" title="[% c.lh("Stop listing this archive under this parent") %]">[% c.lh("Not Contained") %]</button>
+                            <button type="button" class="stdbtn delete-archive">[% c.lh("Delete") %]</button>
+                        </td>
+                    </tr>
+                    [% END %]
+                </tbody>
+            </table>
+            </div>
+            [% END %]
+        [% ELSE %]
+            <p>[% c.lh("No archive is contained in another one.") %]</p>
+        [% END %]
+        </div>
+
+        [% ELSIF has_results %]
+        <p>[% c.lh("No duplicate copies were found.") %]</p>
 
         [% ELSE %]
         <p>
             [% c.lh("This page allows you to search for potential duplicates in your library.") %]<br>
             [% c.lh("Clicking \"Start searching\" will start a background job to scan the entire library for dupes.") %]<br>
             [% c.lh("After which, you can select which archives to delete, and then delete them in bulk.") %]<br>
-            [% c.lh("Every page of every archive is compared by how it looks, so re-encoded or resized copies are found too.") %]<br>
+            [% c.lh("Every page of every archive is compared by how it looks, so re-encoded or resized copies and chapters taken from bigger books are found too.") %]<br>
             [% c.lh("Page fingerprints are saved, so later scans only need to read new archives. The first scan reads your whole library and can take a while.") %]<br>
         </p>
         <br>
@@ -221,7 +327,7 @@
                 [% c.lh("Max difference (bits, 0-6)") %]
                 <input type="number" class="stdinput" id="dupe-threshold" autocomplete="off" min="0" max="6" value="[% defaults.threshold %]">
             </label>
-            <label title="[% c.lh("Share of each archive's pages that must be found in the other archive for the two to count as duplicates.") %]">
+            <label title="[% c.lh("Share of an archive's pages that must be found in another archive for it to count as a duplicate (if both are covered) or as contained in it (if only the smaller one is).") %]">
                 [% c.lh("Coverage (%, 50-100)") %]
                 <input type="number" class="stdinput" id="dupe-coverage" autocomplete="off" min="50" max="100" value="[% defaults.coverage %]">
             </label>
@@ -238,6 +344,11 @@
             <progress id="dupe-progress-bar" style="display:none; width:300px"></progress>
         </div>
         <button type="button" class="stdbtn find-duplicates">[% c.lh("Start searching for duplicates")%]</button>
+        [% END %]
+
+        [% IF has_results %]
+        <br>
+        <button type="button" class="stdbtn clear-duplicates">[% c.lh("Search for duplicates again")%]</button>
         [% END %]
         
 		<input id="goback" type="button" value="[% c.lh("Return to Library")%]" class="stdbtn">

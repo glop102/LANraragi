@@ -2064,9 +2064,6 @@ msgstr "Delete every ticked archive, in every group"
 msgid "Mass Delete"
 msgstr "Mass Delete"
 
-msgid "Every page of every archive is compared by how it looks, so re-encoded or resized copies are found too."
-msgstr "Every page of every archive is compared by how it looks, so re-encoded or resized copies are found too."
-
 msgid "Page fingerprints are saved, so later scans only need to read new archives. The first scan reads your whole library and can take a while."
 msgstr "Page fingerprints are saved, so later scans only need to read new archives. The first scan reads your whole library and can take a while."
 
@@ -2076,8 +2073,6 @@ msgstr "How different two pages can be and still count as the same image. 0 mean
 msgid "Max difference (bits, 0-6)"
 msgstr "Max difference (bits, 0-6)"
 
-msgid "Share of each archive's pages that must be found in the other archive for the two to count as duplicates."
-msgstr "Share of each archive's pages that must be found in the other archive for the two to count as duplicates."
 
 msgid "Coverage (%, 50-100)"
 msgstr "Coverage (%, 50-100)"
@@ -2093,5 +2088,38 @@ msgstr "Never group this archive with the others in this group again"
 
 msgid "Not a duplicate"
 msgstr "Not a duplicate"
+
+msgid "%1 of %2"
+msgstr "%1 of %2"
+
+msgid "Contained"
+msgstr "Contained"
+
+msgid "Duplicates"
+msgstr "Duplicates"
+
+msgid "Each archive below has most of its pages inside the proposed parent above it, like a chapter that is also part of a volume. Nothing is deleted unless you ask for it."
+msgstr "Each archive below has most of its pages inside the proposed parent above it, like a chapter that is also part of a volume. Nothing is deleted unless you ask for it."
+
+msgid "Every page of every archive is compared by how it looks, so re-encoded or resized copies and chapters taken from bigger books are found too."
+msgstr "Every page of every archive is compared by how it looks, so re-encoded or resized copies and chapters taken from bigger books are found too."
+
+msgid "No archive is contained in another one."
+msgstr "No archive is contained in another one."
+
+msgid "No duplicate copies were found."
+msgstr "No duplicate copies were found."
+
+msgid "Not Contained"
+msgstr "Not Contained"
+
+msgid "Pages in parent"
+msgstr "Pages in parent"
+
+msgid "Share of an archive's pages that must be found in another archive for it to count as a duplicate (if both are covered) or as contained in it (if only the smaller one is)."
+msgstr "Share of an archive's pages that must be found in another archive for it to count as a duplicate (if both are covered) or as contained in it (if only the smaller one is)."
+
+msgid "Stop listing this archive under this parent"
+msgstr "Stop listing this archive under this parent"
 
 # ------End of Duplicates.html.tt2------

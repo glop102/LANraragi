@@ -34,7 +34,13 @@ sub random_pages { return map { random_hash() } 1 .. shift }
 sub reencode     { return map { defined $_ ? flip_bits( $_, 2 ) : undef } @_ }
 
 # Duplicate groups found in a library
-sub groups { return groups_from_relations( find_relations(@_) ) }
+sub groups { my ($duplicates) = find_relations(@_); return groups_from_relations($duplicates) }
+
+# The pairs found in a library, as "a b duplicate" and "a b contained" (a contained in b) strings
+sub pairs {
+    my ( $duplicates, $contained ) = find_relations(@_);
+    return [ sort( ( map {"$_->[0] $_->[1] duplicate"} @$duplicates ), ( map {"$_->{a} $_->{b} contained"} @$contained ) ) ];
+}
 
 # --- dhash_from_pixels ---
 {
@@ -65,7 +71,7 @@ sub groups { return groups_from_relations( find_relations(@_) ) }
     is_deeply( [ parse_hash_entry('dhash0;3;aaaaaaaaaaaaaaaa') ], [], "entries from another format version are ignored" );
 }
 
-# --- find_relations: only archives covering each other are duplicates ---
+# --- find_relations: duplicates and contained archives ---
 {
     my @book    = random_pages(200);
     my @chapter = @book[ 40 .. 69 ];    # pages 41-70 of the book
@@ -84,7 +90,21 @@ sub groups { return groups_from_relations( find_relations(@_) ) }
 
     my $groups = groups( \%lib, threshold => 6, coverage => 80 );
 
-    is_deeply( $groups, [ [qw(book book_copy)] ], "a chapter inside the book or the anthology is not a duplicate, and doesn't chain them" );
+    is_deeply( $groups, [ [qw(book book_copy)] ], "only duplicates form groups: the chapter doesn't chain the book and the anthology" );
+
+    is_deeply(
+        pairs( \%lib, threshold => 6, coverage => 80 ),
+        [   "book book_copy duplicate",
+            "chapter anthology contained",
+            "chapter book contained",
+            "chapter book_copy contained",
+        ],
+        "a chapter is contained in the books it's part of, books sharing a chapter aren't related"
+    );
+
+    my ( undef, $contained ) = find_relations( \%lib );
+    my ($in_book) = grep { $_->{a} eq "chapter" && $_->{b} eq "book" } @$contained;
+    is( "$in_book->{matched}/$in_book->{usable}", "30/30", "the whole chapter matched" );
 
     # Coverage setting moves the boundary of what counts as a duplicate
     my $strict = groups( { a => [ @book[ 0 .. 99 ] ], b => [ @book[ 0 .. 89 ], random_pages(10) ] }, coverage => 95 );
@@ -138,6 +158,12 @@ sub groups { return groups_from_relations( find_relations(@_) ) }
     my $h = random_hash();
     my $groups = groups( { X => [$h], Y => [ flip_bits( $h, 1 ) ] } );
     is_deeply( $groups, [ [qw(X Y)] ], "single-page archives with the same page are duplicates" );
+}
+
+# ...and are contained in a bigger archive that has it
+{
+    my $h = random_hash();
+    is_deeply( pairs( { X => [$h], Y => [ flip_bits( $h, 1 ), random_hash() ] } ), ["X Y contained"], "single-page archive contained in a two-page one" );
 }
 
 # groups_from_relations links archives through chains of pairs
@@ -240,7 +266,7 @@ sub fast_matches {
 {
     my @pages  = random_pages(12);
     my @repeat = ( @pages[ 0 .. 9 ] ) x 3;    # 30 pages, each found among the first 10 of the other archive
-    is_deeply( groups( { a => [@pages], b => [@repeat] }, coverage => 80 ), [], "30 pages matching the same 10 aren't covered by them" );
+    is_deeply( pairs( { a => [@pages], b => [@repeat] }, coverage => 80 ), ["a b contained"], "30 pages matching the same 10 aren't covered by them: the other archive is only contained" );
 }
 
 # The progress callback is called up to the end
