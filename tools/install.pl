@@ -202,7 +202,10 @@ if ( $front || $full ) {
     my $vendor_path = getcwd . "/public/js/vendor";
     say("\r\nObtaining remote Web dependencies...\r\n");
 
-    if ( system( "npm ci" ) != 0 ) {
+    # LRR_SKIP_NPM_CI: for offline builds that put node_modules in place themselves (like the Nix package)
+    if ( $ENV{LRR_SKIP_NPM_CI} ) {
+        say("LRR_SKIP_NPM_CI is set, using node_modules as it is.");
+    } elsif ( system("npm ci") != 0 ) {
         die "Something went wrong while obtaining node modules - Bailing out.";
     }
 
