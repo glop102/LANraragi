@@ -150,6 +150,7 @@ sub apply_routes {
     $logged_in->get('/logs/redis')->to('logging#print_redis');
 
     $logged_in->get('/duplicates')->to('duplicates#index');
+    $logged_in->get('/duplicates/compare')->to('duplicates#compare');
     $logged_in->post('/duplicates/ignore')->to('duplicates#ignore');
     $logged_in->post('/duplicates/ignore/undo')->to( 'duplicates#ignore', undo => 1 );
 

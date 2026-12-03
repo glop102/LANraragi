@@ -102,6 +102,14 @@ sub get_contained () {
     return \@contained;
 }
 
+# The stored contained pair of $id in $parent (see find_relations), or undef.
+sub get_contained_pair ( $id, $parent ) {
+    my $redis = LANraragi::Model::Config->get_redis_config;
+    my $json  = $redis->hget( CONTAINED_KEY, "$id,$parent" );
+    $redis->quit;
+    return $json ? decode_json($json) : undef;
+}
+
 # Forget the last scan's results. Page hashes and ignored pairs are kept.
 sub clear_results () {
     my $redis = LANraragi::Model::Config->get_redis_config;

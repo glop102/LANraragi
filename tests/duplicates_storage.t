@@ -113,13 +113,13 @@ sub ignored { LANraragi::Model::Duplicates::get_ignored() }
 # Contained pairs: stored in their own key, never grouped, hidden by ignoring the pair
 {
     %db = ();
-    my $in        = sub { my ( $x, $y ) = @_; return { a => $x, b => $y, usable => 2, matched => 2 } };
+    my $in        = sub { my ( $x, $y ) = @_; return { a => $x, b => $y, usable => 2, matched => 2, pairs => [ [ 1, 5 ], [ 2, 6 ] ] } };
     my $contained = sub { [ map {"$_->{a},$_->{b}"} @{ LANraragi::Model::Duplicates::get_contained() } ] };
 
     LANraragi::Model::Duplicates::_save_results( $redis, [ [ $A, $B ] ], [ $in->( $C, $A ), $in->( $C, $B ), $in->( $D, $A ) ] );
     is_deeply( $contained->(), [ "$C,$A", "$C,$B", "$D,$A" ], "contained pairs are listed with the contained archive first" );
     is_deeply( LANraragi::Model::Duplicates::get_contained()->[0], $in->( $C, $A ), "with their matching pages" );
-    is_deeply( decode_json( $db{LRR_DUPLICATE_CONTAINED}{"$C,$A"} ), { usable => 2, matched => 2 }, "stored under both IDs" );
+    is_deeply( decode_json( $db{LRR_DUPLICATE_CONTAINED}{"$C,$A"} ), { usable => 2, matched => 2, pairs => [ [ 1, 5 ], [ 2, 6 ] ] }, "stored under both IDs" );
     is_deeply( groups(), [ [ $A, $B ] ], "and don't join duplicate groups" );
 
     LANraragi::Model::Duplicates::ignore( $C, $A );
