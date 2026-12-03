@@ -120,12 +120,43 @@
         padding: 0 8px;
     }
 
-    /* Themes give .stdbtn a wide min-width, too much for two buttons next to the numbers */
+    /* Themes give .stdbtn a wide min-width, too much for three buttons next to the numbers */
     .dupe-contained .stdbtn {
         min-width: 0;
         padding: 0 8px;
     }
 
+    /* Compare view: pages of the contained archive on the left, their matches in the parent on the right */
+    .dupe-compare {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+        max-height: 70vh;
+        overflow-y: auto;
+    }
+
+    .dupe-compare figure {
+        margin: 0;
+        text-align: center;
+    }
+
+    /* Same height on both sides, so each pair lines up even when one copy was downscaled */
+    .dupe-compare img {
+        height: 320px;
+        max-width: 100%;
+        object-fit: contain;
+    }
+
+    /* A page with no match in the parent: an empty box the height of a page */
+    .dupe-not-found {
+        height: 320px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border: 2px dashed currentColor;
+        opacity: 0.5;
+        box-sizing: border-box;
+    }
 </style>
 
 [%# Archive title linking to the reader, with its thumbnail as a tooltip (buildImageTooltip shows the <div> after the link) %]
@@ -281,6 +312,7 @@
                         <td>[% size_mb FILTER format('%.2f') %] MB</td>
                         <td>[% c.lh("[_1] of [_2]", child.matched, child.usable) %]</td>
                         <td>
+                            <button type="button" class="stdbtn compare-pair">[% c.lh("Compare") %]</button>
                             <button type="button" class="stdbtn not-contained" title="[% c.lh("Stop listing this archive under this parent") %]">[% c.lh("Not Contained") %]</button>
                             <button type="button" class="stdbtn delete-archive">[% c.lh("Delete") %]</button>
                         </td>

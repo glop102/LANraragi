@@ -150,6 +150,7 @@ sub apply_routes {
     $logged_in->get('/logs/redis')->to('logging#print_redis');
 
     $logged_in->get('/duplicates')->to('duplicates#index');
+    $logged_in->get('/duplicates/compare')->to('duplicates#compare');
     $logged_in->post( '/duplicates/<kind>'      => [ kind => [ 'not-duplicate', 'not-contained' ] ] )->to('duplicates#mark');
     $logged_in->post( '/duplicates/<kind>/undo' => [ kind => [ 'not-duplicate', 'not-contained' ] ] )->to( 'duplicates#mark', undo => 1 );
 

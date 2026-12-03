@@ -84,6 +84,14 @@ sub _parents ( $contained, $archive ) {
     return [ $by_title->( values %parents ) ];
 }
 
+# The matching pages of archive "a" and archive "b" it's contained in, for the compare view:
+# pairs => [ [ page of a, page of b ], ... ]
+sub compare ($self) {
+    my $pair = LANraragi::Model::Duplicates::get_contained_pair( $self->req->param('a') // "", $self->req->param('b') // "" );
+    return $self->render( json => { success => 0, error => "These archives aren't a contained pair of the last scan." } ) unless $pair;
+    $self->render( json => { success => 1, pairs => $pair->{pairs} } );
+}
+
 # Mark archive "a" against each archive "b", or undo those marks (the route says which, and the kind of mark).
 sub mark ($self) {
     my ( $id, @others ) = ( $self->req->param('a'), @{ $self->req->every_param('b') } );

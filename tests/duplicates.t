@@ -111,6 +111,7 @@ is( hamming_distance( '0000000000000000', '8000000000000001' ), 2,  "two bits ac
     my ( undef, $contained ) = find_relations( \%lib );
     my ($in_book) = grep { $_->{a} eq "chapter" && $_->{b} eq "book" } @$contained;
     is( "$in_book->{matched}/$in_book->{usable}", "30/30", "the whole chapter matched" );
+    is_deeply( $in_book->{pairs}, [ map { [ $_, $_ + 40 ] } 1 .. 30 ], "its pages are paired with pages 41-70 of the book" );
 
     # Coverage setting moves the boundary of what counts as a duplicate
     my $strict = groups( { a => [ @book[ 0 .. 99 ] ], b => [ @book[ 0 .. 89 ], random_pages(10) ] }, coverage => 95 );

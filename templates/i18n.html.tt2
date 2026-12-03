@@ -24,6 +24,8 @@ I18N.MinionCheckError = "[% c.lh("Error checking Minion job status") %]";
 I18N.DupeWaiting = "[% c.lh("Waiting for a Minion worker to pick up the job...") %]";
 I18N.DupeHashing = (done, total, failed) => `[% c.lh("Reading pages: \${done} / \${total} archives (\${failed} failed)") %]`;
 I18N.DupeComparing = "[% c.lh("Comparing pages...") %]";
+I18N.DupePage = (n) => `[% c.lh("Page \${n}") %]`;
+I18N.DupeNotInArchive = "[% c.lh("Not in this archive") %]";
 I18N.SaveSuccess = "[% c.lh("Saved!") %]";
 I18N.SaveError = "[% c.lh("Error saving data") %]";
 I18N.LoginRequired = (url) => `[% c.lh("<a href='\${url}'>Login</a> to toggle bookmark feature.") %]`;

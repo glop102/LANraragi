@@ -1988,6 +1988,12 @@ msgstr "Reading pages: ${done} / ${total} archives (${failed} failed)"
 msgid "Comparing pages..."
 msgstr "Comparing pages..."
 
+msgid "Page \${n}"
+msgstr "Page ${n}"
+
+msgid "Not in this archive"
+msgstr "Not in this archive"
+
 # ------End of i18n.html.tt2------
 
 # ------Start of Duplicates.html.tt2------
@@ -2124,5 +2130,8 @@ msgstr "Share of an archive's pages that must be found in another archive for it
 
 msgid "Stop listing this archive under this parent"
 msgstr "Stop listing this archive under this parent"
+
+msgid "Compare"
+msgstr "Compare"
 
 # ------End of Duplicates.html.tt2------

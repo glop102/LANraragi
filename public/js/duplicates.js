@@ -20,6 +20,7 @@ Duplicates.initializeAll = function () {
     $(document).on("click.delete-selected", ".delete-selected", Duplicates.deleteArchives);
     $(document).on("click.not-duplicate", ".not-duplicate", Duplicates.markNotDuplicate);
     $(document).on("click.not-contained", ".not-contained", Duplicates.markNotContained);
+    $(document).on("click.compare-pair", ".compare-pair", Duplicates.comparePair);
     $(document).on("click.undo-mark", ".undo-mark", Duplicates.undoMark);
 
     let dupeMinionJob = localStorage.getItem("dupeMinionJob");
@@ -289,6 +290,39 @@ Duplicates.deleteArchives = function () {
             });
         }
     });
+};
+
+/**
+ * Shows the clicked archive next to the parent it's contained in: every page of it in reading order,
+ * each next to its match in the parent, or next to an empty box when it has none.
+ */
+Duplicates.comparePair = function (event) {
+    const row = $(event.currentTarget).closest("tr");
+    const [a, b] = [row, row.siblings(".dupe-parent-row")].map((r) => ({ id: r.attr("data-id"), title: r.find("a").attr("title") }));
+
+    Promise.all([
+        Server.callAPISilent(`/duplicates/compare?a=${a.id}&b=${b.id}`, "GET"),
+        Server.callAPISilent(`/api/archives/${a.id}/files`, "GET"),
+        Server.callAPISilent(`/api/archives/${b.id}/files`, "GET"),
+    ]).then(([relation, filesA, filesB]) => {
+        // Page of the archive => its matches in the parent
+        const matches = new Map();
+        relation.pairs.forEach(([pageA, pageB]) => matches.set(pageA, [...(matches.get(pageA) ?? []), pageB]));
+
+        // The page URLs from the server already include the base URL
+        const figure = (pages, n) => `<figure><img loading="lazy" src="${pages[n - 1]}"><figcaption>${I18N.DupePage(n)}</figcaption></figure>`;
+        const notFound = `<figure class="dupe-not-found"><figcaption>${I18N.DupeNotInArchive}</figcaption></figure>`;
+
+        let html = `<div class="dupe-compare"><b>${LRR.encodeHTML(a.title)}</b><b>${LRR.encodeHTML(b.title)}</b>`;
+        filesA.pages.forEach((_, i) => {
+            (matches.get(i + 1) ?? [null]).forEach((pageB) => {
+                html += figure(filesA.pages, i + 1) + (pageB === null ? notFound : figure(filesB.pages, pageB));
+            });
+        });
+        html += "</div>";
+
+        LRR.showPopUp({ html, width: "90%", showCloseButton: true, showConfirmButton: false });
+    }).catch((error) => LRR.showErrorToast(I18N.GenericReponseError, error));
 };
 
 jQuery(() => {
