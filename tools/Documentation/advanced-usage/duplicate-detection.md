@@ -19,6 +19,8 @@ Results are split into two tabs, each loaded on its own:
 * **Duplicates**: groups of copies of the same archive, one table each. Tick the archives to delete, or pick a rule to tick every archive except the one it keeps in each group, then click "Mass Delete". You can also delete archives one at a time.  
 * **Contained**: each proposed parent with the archives found inside it underneath, and how many of their pages are in it. What counts as contained follows the Coverage setting: at 100%, every page of the archive was found in the bigger one. Blank or unreadable pages and pages repeated across many archives, such as common scanlator credits, don't count. Nothing is deleted unless you ask for it.  
 
+Contained archives can be compared with their parent side by side: every page of the contained archive in reading order, next to its match in the parent or next to an empty box when it has none.  
+
 Deleting or marking archives updates the page without reloading it: the archive leaves its group, and a group with a single archive left goes. Groups are rebuilt when you reload the page.  
 
 ## How it works

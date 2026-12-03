@@ -95,8 +95,9 @@ sub parse_hash_entry ($entry) {
 #
 # Returns ( \@duplicates, \@contained ):
 #   duplicates : [ a, b ] pairs with a lt b
-#   contained  : { a, b, usable, matched } with a the contained archive and b the one it's in,
-#                a's usable pages and how many of them matched
+#   contained  : { a, b, usable, matched, pairs } with a the contained archive and b the one it's in,
+#                a's usable pages and how many of them matched, and pairs => [ [ page of a, page of b ],
+#                ... ], the matching pages in a's reading order
 sub find_relations ( $hashes_by_id, %opts ) {
 
     my %settings = ( default_settings(), %opts );
@@ -142,8 +143,17 @@ sub find_relations ( $hashes_by_id, %opts ) {
 
         # Only one of them covered: it's contained in the other
         next unless $covered_x || $covered_y;
+
+        # Page pairs with the contained archive first, in its reading order. Near-identical pages would
+        # pair every page of one archive with every page of the other: only keep a pair if one of its
+        # pages has none yet, so every matched page of both archives still has one.
+        my @pairs = map { [ $pages_x->[$_], $pages_y->[$_] ] } 0 .. $#$pages_x;
+        @pairs = sort { $a->[0] <=> $b->[0] || $a->[1] <=> $b->[1] } map { [ reverse @$_ ] } @pairs if $covered_y;
+        my ( %seen_a, %seen_b );
+        @pairs = grep { my $new_a = !$seen_a{ $_->[0] }++; my $new_b = !$seen_b{ $_->[1] }++; $new_a || $new_b } @pairs;
+
         my ( $in, $parent ) = $covered_x ? ( $x, $y ) : ( $y, $x );
-        push @contained, { a => $ids[$in], b => $ids[$parent], usable => $usable[$in], matched => $matched };
+        push @contained, { a => $ids[$in], b => $ids[$parent], usable => $usable[$in], matched => $matched, pairs => \@pairs };
     }
 
     return ( \@duplicates, \@contained );
