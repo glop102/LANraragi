@@ -2,13 +2,15 @@ package LANraragi::Controller::Duplicates;
 use Mojo::Base 'Mojolicious::Controller', -signatures;
 use utf8;
 use POSIX qw(strftime);
+use List::Util qw(uniq);
 
 use LANraragi::Utils::Redis    qw(redis_decode);
 use LANraragi::Utils::Generic  qw(generate_themes_header);
 use LANraragi::Model::Duplicates;
 
-# Build the duplicates page: settings, the last scan's summary, its duplicate groups
-# and the pairs the user chose to ignore.
+# Build the duplicates page: settings, the last scan's summary, the number of results in each tab, and the
+# results of one tab (the "tab" parameter): duplicate groups or contained archives, and the pairs the
+# user chose to ignore. Only that tab's archives are loaded and rendered.
 sub index ($self) {
 
     if ( $self->req->param('delete') ) {
@@ -29,8 +31,19 @@ sub index ($self) {
         return \%arc;
     };
 
-    my @duplicates = map { [ map { $archive->($_) } @$_ ] } @{ LANraragi::Model::Duplicates::get_groups() };
-    my @ignored    = map { [ map { $archive->($_) } @$_ ] } @{ LANraragi::Model::Duplicates::get_ignored() };
+    my $groups    = LANraragi::Model::Duplicates::get_groups();
+    my $contained = LANraragi::Model::Duplicates::get_contained();
+    my %counts    = ( duplicates => scalar @$groups, contained => scalar uniq( map { $_->{a} } @$contained ) );
+
+    # The tab to show: the one asked for, or the first one with results
+    my $tab = $self->req->param('tab') // "";
+    $tab = $counts{contained} && !$counts{duplicates} ? "contained" : "duplicates" unless exists $counts{$tab};
+
+    # The tab's results, and the ignored pairs
+    my %results;
+    if   ( $tab eq "duplicates" ) { $results{duplicates} = [ map { [ map { $archive->($_) } @$_ ] } @$groups ] }
+    else                          { $results{parents}    = _parents( $contained, $archive ) }
+    my @ignored = map { [ map { $archive->($_) } @$_ ] } @{ LANraragi::Model::Duplicates::get_ignored() };
 
     $redis->quit();
 
@@ -43,14 +56,31 @@ sub index ($self) {
     }
 
     $self->render(
-        template   => "duplicates",
-        title      => $self->LRR_CONF->get_htmltitle,
-        duplicates => \@duplicates,
-        ignored    => \@ignored,
-        last_scan  => $last_scan,
-        defaults   => { LANraragi::Utils::Duplicates::default_settings() },
-        csshead    => generate_themes_header($self)
+        template    => "duplicates",
+        title       => $self->LRR_CONF->get_htmltitle,
+        tab         => $tab,
+        counts      => \%counts,
+        has_results => $counts{duplicates} || $counts{contained},
+        %results,
+        ignored     => \@ignored,
+        last_scan   => $last_scan,
+        defaults    => { LANraragi::Utils::Duplicates::default_settings() },
+        csshead     => generate_themes_header($self)
     );
+}
+
+# The Contained tab: each archive that others are contained in (a "parent") with the archives contained in
+# it, both sorted by title.
+sub _parents ( $contained, $archive ) {
+    my %parents;
+    for my $rel (@$contained) {
+        my $parent = $parents{ $rel->{b} } //= { archive => $archive->( $rel->{b} ), children => [] };
+        push @{ $parent->{children} }, { archive => $archive->( $rel->{a} ), matched => $rel->{matched}, usable => $rel->{usable} };
+    }
+
+    my $by_title = sub { sort { lc $a->{archive}{title} cmp lc $b->{archive}{title} } @_ };
+    $_->{children} = [ $by_title->( @{ $_->{children} } ) ] for values %parents;
+    return [ $by_title->( values %parents ) ];
 }
 
 # Ignore the pairs of archive "a" with each archive "b", or stop ignoring them (the route says which).

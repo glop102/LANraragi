@@ -5,7 +5,7 @@ use utf8;
 # How duplicate detection results and ignored pairs are stored.
 
 use Test::More;
-use Mojo::JSON qw(encode_json);
+use Mojo::JSON qw(encode_json decode_json);
 
 use LANraragi::Model::Config;
 use LANraragi::Model::Duplicates;
@@ -20,6 +20,7 @@ package FakeRedis {
     sub exec    { 1 }
     sub del     { my $self = shift; delete @db{@_} }
     sub hset    { $db{ $_[1] }{ $_[2] } = $_[3] }
+    sub hgetall { %{ $db{ $_[1] } // {} } }
     sub sadd    { my ( $self, $key, @members ) = @_; $db{$key}{$_} = 1 for @members }
     sub srem    { my ( $self, $key, @members ) = @_; delete @{ $db{$key} }{@members} }
     sub sdiff   { my ( $self, $key, $without ) = @_; grep { !$db{$without}{$_} } keys %{ $db{$key} // {} } }
@@ -35,7 +36,7 @@ use warnings 'redefine';
 my $redis = FakeRedis->new;
 my ( $A, $B, $C, $D ) = map { $_ x 40 } qw(a b c d);
 
-sub save    { LANraragi::Model::Duplicates::_save_results( $redis, [@_] ) }
+sub save    { LANraragi::Model::Duplicates::_save_results( $redis, [@_], [] ) }
 sub groups  { LANraragi::Model::Duplicates::get_groups() }
 sub ignored { LANraragi::Model::Duplicates::get_ignored() }
 
@@ -107,6 +108,36 @@ sub ignored { LANraragi::Model::Duplicates::get_ignored() }
     is_deeply( ignored(), [ [ $A, $C ] ], "a pair with a deleted archive isn't listed" );
     %deleted = ();
     is_deeply( ignored(), [ [ $A, $C ] ], "and is gone from the database" );
+}
+
+# Contained pairs: stored in their own key, never grouped, hidden by ignoring the pair
+{
+    %db = ();
+    my $in        = sub { my ( $x, $y ) = @_; return { a => $x, b => $y, usable => 2, matched => 2 } };
+    my $contained = sub { [ map {"$_->{a},$_->{b}"} @{ LANraragi::Model::Duplicates::get_contained() } ] };
+
+    LANraragi::Model::Duplicates::_save_results( $redis, [ [ $A, $B ] ], [ $in->( $C, $A ), $in->( $C, $B ), $in->( $D, $A ) ] );
+    is_deeply( $contained->(), [ "$C,$A", "$C,$B", "$D,$A" ], "contained pairs are listed with the contained archive first" );
+    is_deeply( LANraragi::Model::Duplicates::get_contained()->[0], $in->( $C, $A ), "with their matching pages" );
+    is_deeply( decode_json( $db{LRR_DUPLICATE_CONTAINED}{"$C,$A"} ), { usable => 2, matched => 2 }, "stored under both IDs" );
+    is_deeply( groups(), [ [ $A, $B ] ], "and don't join duplicate groups" );
+
+    LANraragi::Model::Duplicates::ignore( $C, $A );
+    is_deeply( $contained->(), [ "$C,$B", "$D,$A" ], "an ignored pair is left out, the archive is still in its other parent" );
+
+    LANraragi::Model::Duplicates::ignore( $A, $D );
+    is_deeply( $contained->(), ["$C,$B"], "whichever way round it was ignored" );
+
+    $deleted{$B} = 1;
+    is_deeply( $contained->(), [], "pairs with a deleted archive are left out" );
+    %deleted = ();
+
+    LANraragi::Model::Duplicates::unignore( $C, $A );
+    is_deeply( $contained->(), [ "$C,$A", "$C,$B" ], "the undone pair shows up again without a scan" );
+
+    LANraragi::Model::Duplicates::clear_results();
+    is_deeply( $contained->(), [],             "clearing results removes the contained pairs" );
+    is_deeply( ignored(),      [ [ $A, $D ] ], "but keeps the ignored pairs" );
 }
 
 done_testing();
