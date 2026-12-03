@@ -2,8 +2,8 @@ package LANraragi::Model::Duplicates;
 
 # Library-wide duplicate detection using perceptual hashes of every page of each archive.
 # The hashing/matching math lives in LANraragi::Utils::Duplicates; this module deals with
-# reading archives, caching hashes in Redis, parallelism, progress reporting, scan settings and the
-# last scan's summary.
+# reading archives, caching hashes in Redis, parallelism, progress reporting, scan settings, and
+# storing the duplicate pairs found and the pairs the user chose to ignore.
 
 use v5.36;
 
@@ -31,8 +31,20 @@ use LANraragi::Utils::Duplicates::Matcher qw(MAX_THRESHOLD);
 use constant IS_UNIX => ( $Config{osname} ne 'MSWin32' );
 
 # Keys in the config database
-use constant HASHES_KEY   => "LRR_DUPLICATE_HASHES";      # archive id => serialized page hashes
-use constant LASTSCAN_KEY => "LRR_DUPLICATE_LASTSCAN";    # JSON summary of the last finished scan
+use constant HASHES_KEY     => "LRR_DUPLICATE_HASHES";        # archive id => serialized page hashes
+use constant DUPLICATES_KEY => "LRR_DUPLICATE_DUPLICATES";    # set of "idA,idB" (idA lt idB): the last scan's duplicate pairs
+use constant LASTSCAN_KEY   => "LRR_DUPLICATE_LASTSCAN";      # JSON summary of the last finished scan
+use constant IGNORED_KEY    => "LRR_DUPLICATE_IGNORED";       # set of "idA,idB" (idA lt idB): pairs the user chose to ignore
+use constant OLD_GROUPS_KEY => "LRR_DUPLICATE_GROUPS";        # groups stored by older versions, deleted by the next scan
+
+# The archives among @ids that still exist: { id => 1 }
+sub _existing (@ids) {
+    my $redis = LANraragi::Model::Config->get_redis;
+    my %exists;
+    $exists{$_} //= $redis->exists($_) for @ids;
+    $redis->quit;
+    return { map { $_ => 1 } grep { $exists{$_} } keys %exists };
+}
 
 use constant SETTINGS_LIMITS => {
     threshold => [ 0,  MAX_THRESHOLD ],
@@ -59,12 +71,64 @@ sub get_last_scan () {
     return $json ? decode_json($json) : undef;
 }
 
-sub _save_groups ( $redis_cfg, $groups ) {
-    $redis_cfg->del("LRR_DUPLICATE_GROUPS");
-    for my $group (@$groups) {
-        my $key = join '', map { substr( $_, 0, 10 ) } @$group;
-        $redis_cfg->hset( "LRR_DUPLICATE_GROUPS", "dupgp_$key", encode_json($group) );
-    }
+# Duplicate groups to show: sorted arrayrefs of archive IDs, built from the last scan's duplicate pairs.
+# Ignored pairs are left out, and so are pairs with an archive deleted since: a group is held together
+# by its pairs, so they'd still group archives that were only linked through it.
+sub get_groups () {
+    my $redis_cfg = LANraragi::Model::Config->get_redis_config;
+    my @pairs     = map { [ split /,/ ] } $redis_cfg->sdiff( DUPLICATES_KEY, IGNORED_KEY );
+    $redis_cfg->quit;
+
+    my $exists = _existing( map { @$_ } @pairs );
+    return groups_from_relations( [ grep { $exists->{ $_->[0] } && $exists->{ $_->[1] } } @pairs ] );
+}
+
+# Forget the last scan's results. Page hashes and ignored pairs are kept.
+sub clear_results () {
+    my $redis = LANraragi::Model::Config->get_redis_config;
+    $redis->del( DUPLICATES_KEY, OLD_GROUPS_KEY );
+    $redis->quit;
+}
+
+# Store a scan's duplicate pairs (from find_relations), replacing the previous ones in one transaction,
+# and drop the groups of older versions.
+sub _save_results ( $redis_cfg, $duplicates ) {
+    $redis_cfg->multi;
+    $redis_cfg->del( DUPLICATES_KEY, OLD_GROUPS_KEY );
+    $redis_cfg->sadd( DUPLICATES_KEY, map { join( ",", @$_ ) } @$duplicates ) if @$duplicates;
+    $redis_cfg->exec;
+}
+
+# What the pair of $id and $other is stored as. A pair is ignored both ways, so it's sorted.
+sub _pair ( $id, $other ) {
+    return join( ",", sort $id, $other );
+}
+
+# Ignore the pairs of $id with each of @others. Scans still find them, but they're left out of the
+# results until they're no longer ignored.
+sub ignore ( $id, @others ) {
+    my $redis = LANraragi::Model::Config->get_redis_config;
+    $redis->sadd( IGNORED_KEY, map { _pair( $id, $_ ) } @others );
+    $redis->quit;
+}
+
+sub unignore ( $id, @others ) {
+    my $redis = LANraragi::Model::Config->get_redis_config;
+    $redis->srem( IGNORED_KEY, map { _pair( $id, $_ ) } @others );
+    $redis->quit;
+}
+
+# The ignored pairs, as [ idA, idB ], sorted. Pairs with an archive deleted since are forgotten.
+sub get_ignored () {
+    my $redis  = LANraragi::Model::Config->get_redis_config;
+    my %pairs  = map { $_ => [ split /,/ ] } $redis->smembers(IGNORED_KEY);
+    my $exists = _existing( map { @$_ } values %pairs );
+    my @gone   = grep { !$exists->{ $pairs{$_}[0] } || !$exists->{ $pairs{$_}[1] } } keys %pairs;
+    $redis->srem( IGNORED_KEY, @gone ) if @gone;
+    $redis->quit;
+
+    delete @pairs{@gone};
+    return [ @pairs{ sort keys %pairs } ];
 }
 
 # Hash every page of an archive. Returns the serialized entry to store.
@@ -124,7 +188,7 @@ sub _hash_and_store ($id) {
     return "";
 }
 
-# Run a full scan with the given settings (see sanitize_settings), and replace the stored duplicate groups
+# Run a full scan with the given settings (see sanitize_settings), and replace the stored duplicate pairs
 # and the summary of the last scan. $job is the Minion job, which gets the scan's progress as notes.
 sub scan ( $job, %settings ) {
 
@@ -212,8 +276,7 @@ sub scan ( $job, %settings ) {
     );
 
     # Phase 3: save results, replacing the previous scan's
-    my $groups = groups_from_relations($duplicates);
-    _save_groups( $redis_cfg, $groups );
+    _save_results( $redis_cfg, $duplicates );
 
     my %summary = (
         finished_at       => time,
@@ -225,8 +288,8 @@ sub scan ( $job, %settings ) {
     $redis_cfg->set( LASTSCAN_KEY, encode_json( \%summary ) );
     $redis_cfg->quit;
 
-    $logger->info( sprintf "Duplicate scan done in %.1fs: %d groups from %d archives (%d read, %d of them failed)",
-        time - $start, scalar @$groups, scalar @ids, scalar @todo, $failed );
+    $logger->info( sprintf "Duplicate scan done in %.1fs: %d duplicate pairs from %d archives (%d read, %d of them failed)",
+        time - $start, scalar @$duplicates, scalar @ids, scalar @todo, $failed );
 }
 
 1;

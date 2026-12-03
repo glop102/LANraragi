@@ -2082,4 +2082,16 @@ msgstr "Share of each archive's pages that must be found in the other archive fo
 msgid "Coverage (%, 50-100)"
 msgstr "Coverage (%, 50-100)"
 
+msgid "%1 ignored pair(s)"
+msgstr "%1 ignored pair(s)"
+
+msgid "Undo"
+msgstr "Undo"
+
+msgid "Never group this archive with the others in this group again"
+msgstr "Never group this archive with the others in this group again"
+
+msgid "Not a duplicate"
+msgstr "Not a duplicate"
+
 # ------End of Duplicates.html.tt2------

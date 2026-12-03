@@ -16,7 +16,7 @@ The page shows the scan's progress while it runs, and a summary of the last scan
 
 Each group of potential duplicates is listed in its own table. Tick the archives to delete, or pick a rule to tick every archive except the one it keeps in each group, then click "Mass Delete". You can also delete archives one at a time.  
 
-Deleting archives updates the page without reloading it: the archive leaves its group, and a group with a single archive left goes. Groups are rebuilt when you reload the page.  
+Deleting or marking archives updates the page without reloading it: the archive leaves its group, and a group with a single archive left goes. Groups are rebuilt when you reload the page.  
 
 ## How it works
 
@@ -33,6 +33,10 @@ A few things are skipped automatically:
 * Blank or nearly uniform pages, which would otherwise match each other.  
 * Pages that show up in more than 10 archives, such as scanlator credit pages or recurring templates.  
 * CBW (web) archives, to avoid downloading their pages from remote servers.  
+
+## Ignoring false positives
+
+Use "Not a duplicate" on an archive to never group it with the rest of its group again: its pairs with the others in the group are ignored. Ignored pairs are remembered across scans, and listed at the top of the page so you can undo them. They're forgotten once one of their archives is deleted.  
 
 ## Settings
 
