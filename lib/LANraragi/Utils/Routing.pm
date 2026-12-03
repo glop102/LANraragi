@@ -150,6 +150,8 @@ sub apply_routes {
     $logged_in->get('/logs/redis')->to('logging#print_redis');
 
     $logged_in->get('/duplicates')->to('duplicates#index');
+    $logged_in->post('/duplicates/ignore')->to('duplicates#ignore');
+    $logged_in->post('/duplicates/ignore/undo')->to( 'duplicates#ignore', undo => 1 );
 
     # Metrics API (not part of OpenAPI spec, serves Prometheus format)
     if ( $self->LRR_CONF->enable_metrics ) {

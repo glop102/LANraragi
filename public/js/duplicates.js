@@ -18,6 +18,8 @@ Duplicates.initializeAll = function () {
     $(document).on("click.clear-duplicates", ".clear-duplicates", () => { window.location.href = new LRR.ApiURL("/duplicates?delete=1"); });
     $(document).on("click.delete-archive", ".delete-archive", Duplicates.deleteArchive);
     $(document).on("click.delete-selected", ".delete-selected", Duplicates.deleteArchives);
+    $(document).on("click.not-duplicate", ".not-duplicate", Duplicates.markNotDuplicate);
+    $(document).on("click.undo-ignore", ".undo-ignore", Duplicates.undoIgnore);
 
     let dupeMinionJob = localStorage.getItem("dupeMinionJob");
     if (dupeMinionJob !== null) {
@@ -121,7 +123,7 @@ Duplicates.pollMinionJob = function (job) {
 };
 
 /**
- * Takes archives off the page once they were deleted: their rows go, and their group once a
+ * Takes archives off the page once they were deleted or marked: their rows go, and their group once a
  * single archive is left in it. The archives left stay together until the page is reloaded, even if a
  * removed one was all that linked them.
  * @param {*} rows The archives' rows
@@ -211,6 +213,33 @@ Duplicates.conditionChange = function (event) {
                 break;
         };
     });
+};
+
+/**
+ * Ignores the pairs of an archive with others, or stops ignoring them.
+ * @param {boolean} undo Whether to stop ignoring them
+ * @param {string} id The archive
+ * @param {string[]} others The archives it's paired with
+ * @param {function} callback Called once the server has done it
+ */
+Duplicates.postIgnore = function (undo, id, others, callback) {
+    const params = [`a=${id}`, ...others.map((other) => `b=${other}`)].join("&");
+    Server.callAPI(`/duplicates/ignore${undo ? "/undo" : ""}?${params}`, "POST", null, I18N.GenericReponseError, callback);
+};
+
+/**
+ * Never group the clicked archive with the rest of its group again.
+ */
+Duplicates.markNotDuplicate = function (event) {
+    const row = $(event.currentTarget).closest("tr");
+    const others = row.siblings().map((_, other) => other.dataset.id).get();
+    Duplicates.postIgnore(false, row.attr("data-id"), others, () => Duplicates.removeRows(row));
+};
+
+Duplicates.undoIgnore = function (event) {
+    const { a, b } = event.currentTarget.dataset;
+    // Undoing can join groups again, which only the server can work out
+    Duplicates.postIgnore(true, a, [b], () => window.location.reload());
 };
 
 Duplicates.deleteArchive = function (event) {

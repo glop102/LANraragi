@@ -82,6 +82,15 @@
         width: 60px;
         margin-left: 4px;
     }
+
+    .dupe-ignored {
+        max-width: 1100px;
+        margin: 0 auto 16px auto;
+    }
+
+    .dupe-ignored summary {
+        cursor: pointer;
+    }
 </style>
 
 [%# Archive title linking to the reader, with its thumbnail as a tooltip (buildImageTooltip shows the <div> after the link) %]
@@ -100,6 +109,23 @@
 
         [% IF last_scan %]
         <p id="last-scan">[% c.lh("Last scan: [_1] ([_2] seconds). [_3] newly read, [_4] failed, [_5] with no usable pages.", last_scan.finished_at_str, last_scan.duration, last_scan.archives_hashed, last_scan.archives_failed, last_scan.archives_no_pages) %]</p>
+        [% END %]
+
+        [% IF ignored.size %]
+        <details class="dupe-ignored">
+            <summary>[% c.lh("[_1] ignored pair(s)", ignored.size) %]</summary>
+            <table class="itg">
+                <tbody>
+                [% FOREACH pair IN ignored %]
+                    <tr>
+                        <td>[% INCLUDE archive_link archive = pair.0 %]</td>
+                        <td>[% INCLUDE archive_link archive = pair.1 %]</td>
+                        <td><button type="button" class="stdbtn undo-ignore" data-a="[% pair.0.arcid %]" data-b="[% pair.1.arcid %]">[% c.lh("Undo") %]</button></td>
+                    </tr>
+                [% END %]
+                </tbody>
+            </table>
+        </details>
         [% END %]
 
         [% IF duplicates.size %]
@@ -170,6 +196,7 @@
                             </td>
                             <td>
                                 <button type="button" class="stdbtn delete-archive action-button">[% c.lh("Delete")%]</button>
+                                <button type="button" class="stdbtn not-duplicate action-button" title="[% c.lh("Never group this archive with the others in this group again") %]">[% c.lh("Not a duplicate")%]</button>
                             </td>
                         </tr>
                 [% END %]
