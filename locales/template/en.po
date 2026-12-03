@@ -2088,4 +2088,10 @@ msgstr "Never group this archive with the others in this group again"
 msgid "Not a duplicate"
 msgstr "Not a duplicate"
 
+msgid "Delete every ticked archive, in every group"
+msgstr "Delete every ticked archive, in every group"
+
+msgid "Mass Delete"
+msgstr "Mass Delete"
+
 # ------End of Duplicates.html.tt2------

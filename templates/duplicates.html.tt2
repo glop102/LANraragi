@@ -22,7 +22,6 @@
     [% INCLUDE common/importmap %]
 
 	<script src="[% c.url_for("/js/vendor/jquery.min.js") %]" type="text/JAVASCRIPT"></script>
-  	<script src="[% c.url_for("/js/vendor/jquery.dataTables.min.js") %]" type="text/JAVASCRIPT"></script>
     <script src="[% c.url_for("/js/vendor/popper.min.js") %]" type="text/JAVASCRIPT"></script>
     <script src="[% c.url_for("/js/vendor/tippy-bundle.umd.min.js") %]" type="text/JAVASCRIPT"></script>
 
@@ -41,16 +40,20 @@
 </head>
 
 <style>
-    .search-box {
-        float:left;
-        margin-left: 84px;
-        margin-bottom: 4px;
+    .dupe-group {
+        margin-bottom: 24px;
     }
 
-    .length-box {
-        float: right;
-        margin-right: 84px;
-        margin-bottom: 4px;
+    /* lrr.css makes table.itg fixed-layout and themes cap its width: use the whole width, with columns sized
+       by their content */
+    .dupe-group table.itg {
+        width: 100%;
+        max-width: 100%;
+        table-layout: auto;
+    }
+
+    .dupe-check {
+        width: 60px;
     }
 
     .dupe-settings {
@@ -115,7 +118,6 @@
         <script>localStorage.removeItem("dupeMinionJob");</script>
         <p>
             [% c.lh("Found [_1] duplicate group(s).", duplicates.size) %]<br>
-            [% c.lh("You can use the rules dropdown below to pre-select archives for deletion.") %]<br>
         </p>
 
         <div class="control-btn-group">
@@ -130,17 +132,18 @@
                     <option value="not-old">[% c.lh("Keep the youngest file")%]</option>
                     <option value="not-young"> [% c.lh("Keep the oldest file")%]</option>
                 </select>
-                <button type="button" class="stdbtn delete-selected">[% c.lh("Apply")%]</button>
             </div>
+            <button type="button" class="stdbtn delete-selected" title="[% c.lh("Delete every ticked archive, in every group") %]">[% c.lh("Mass Delete")%]</button>
         </div>
 
         <br>
 
-        <table id="ds" class="ds itg" style="table-layout: auto">
+        [% FOREACH group IN duplicates %]
+        <div class="dupe-group">
+        <table class="itg">
             <thead>
                 <tr>
-                    <td>group-key</th>
-                    <th>check</th>
+                    <th class="dupe-check">[% c.lh("Delete")%]</th>
                     <th>[% c.lh("Title")%]</th>
                     <th>[% c.lh("Pages")%]</th>
                     <th>[% c.lh("Filename")%]</th>
@@ -151,12 +154,9 @@
                 </tr>
             </thead>
             <tbody>
-                [% FOREACH group IN duplicates %]
-                    [% first_archive = 1 %]
-                    [% FOREACH archive IN group %]
-                        <tr class="[% first_archive ? 'duplicate-group' : '' %]" data-id="[% archive.arcid %]">
-                            <td>[% group.0.arcid %]</td>
-                            <td>
+                [% FOREACH archive IN group %]
+                        <tr class="gtr[% loop.index % 2 %]" data-id="[% archive.arcid %]">
+                            <td class="dupe-check">
                                 <div class="form-check">
                                     <input type="checkbox" class="form-check-input">
                                 </div>
@@ -180,16 +180,15 @@
                                 </div>
                             </td>
                             <td>
-                                <button type="button" data-id="[% archive.arcid %]" class="stdbtn delete-archive action-button">[% c.lh("Delete")%]</button>
+                                <button type="button" class="stdbtn delete-archive action-button">[% c.lh("Delete")%]</button>
                                 <button type="button" class="stdbtn not-duplicate action-button" title="[% c.lh("Never group this archive with the others in this group again") %]">[% c.lh("Not a duplicate")%]</button>
                             </td>
                         </tr>
-                        [% first_archive = 0 %]
-                    [% END %]
                 [% END %]
             </tbody>
         </table>
-		<br>
+        </div>
+        [% END %]
 
         <button type="button" class="stdbtn clear-duplicates">[% c.lh("Search for duplicates again")%]</button>
 

@@ -7,8 +7,6 @@ import I18N from "i18n";
 
 const Duplicates = {};
 
-Duplicates.dt = {};
-
 
 Duplicates.initializeAll = function () {
     // bind events to DOM
@@ -42,7 +40,6 @@ Duplicates.initializeAll = function () {
     }
 
     $(document).on("change.duplicate-select-condition", ".duplicate-select-condition", Duplicates.conditionChange);
-    Duplicates.initializeDataTable();
 };
 
 /**
@@ -125,51 +122,18 @@ Duplicates.pollMinionJob = function (job) {
     );
 };
 
-Duplicates.drawCallbackDataTable = function (settings) {
-    var groupColumn = 0;
-    var api = this.api();
-    var rows = api.rows({ page: "current" }).nodes();
-    var lastGroup = null;
-
-    // Iterate over the data once to insert group rows at end of each group
-    api.column(groupColumn, { page: "current" })
-        .data()
-        .each(function (group, i) {
-            if (lastGroup && lastGroup !== group) {
-                $(rows).eq(i).before(
-                    `<tr class="separator"><td colspan="10" style="padding: 0px;"></td></tr>`
-                );
-            }
-            lastGroup = group;
-        });
-};
-
-Duplicates.initializeDataTable = function () {
-
-    // Classes for even/odd lines
-    $.fn.dataTableExt.oStdClasses.sStripeOdd = "gtr0";
-    $.fn.dataTableExt.oStdClasses.sStripeEven = "gtr1";
-
-    Duplicates.dt = $("#ds").DataTable({
-        dom: `<"table-control-wrapper" <"search-box" f><"length-box" l>><t><p>`,
-        // avoid sorting columns as it messes with the grouping
-        columns: [
-            { title: "Group-Key", visible: false },
-            { title: "", orderable: false, width: "20px" },
-            { title: "Title", orderable: false },
-            { title: "Pages", orderable: false, width: "52px" },
-            { title: "Filename", orderable: false },
-            { title: "Filesize", orderable: false },
-            { title: "Date", orderable: false },
-            { title: "Tags", orderable: false },
-            { title: "Action", orderable: false }
-        ],
-        order: [[0, "asc"]],
-        autoWidth: false,
-        pageLength: 10,
-        deferRender: true,
-        drawCallback: Duplicates.drawCallbackDataTable
-    });
+/**
+ * Takes archives off the page once they were deleted or marked: their rows go, and their group once a
+ * single archive is left in it. The archives left stay together until the page is reloaded, even if a
+ * removed one was all that linked them.
+ * @param {*} rows The archives' rows
+ */
+Duplicates.removeRows = function (rows) {
+    const groups = rows.closest(".dupe-group");
+    rows.remove();
+    groups.filter((_, group) => $(group).find("tr[data-id]").length < 2).remove();
+    // The template stripes rows by their position: stripe the rows left again
+    groups.each((_, group) => $(group).find("tr.gtr0, tr.gtr1").each((i, row) => $(row).removeClass("gtr0 gtr1").addClass(`gtr${i % 2}`)));
 };
 
 Duplicates.compareDuplicates = function (rows, field, fieldType, order = "desc") {
@@ -227,10 +191,8 @@ Duplicates.conditionChange = function (event) {
         return;
     }
 
-    $(".duplicate-group").each((_, group) => {
-        // Find all rows of a group
-        var groupRow = $(group);
-        var rowsInGroup = groupRow.add(groupRow.nextUntil(".separator"));
+    $(".dupe-group").each((_, group) => {
+        const rowsInGroup = $(group).find("tbody tr");
 
         // Compare rows in group according to selected option
         switch (option) {
@@ -270,17 +232,8 @@ Duplicates.postMark = function (action, id, others, callback) {
  */
 Duplicates.markNotDuplicate = function (event) {
     const row = $(event.currentTarget).closest("tr");
-    const id = row.attr("data-id");
-
-    // The rows of its group, on every page of the table
-    const key = Duplicates.dt.row(row).data()[0];
-    const group = Duplicates.dt.rows((_, data) => data[0] === key);
-    const others = group.nodes().toArray().map((other) => other.dataset.id).filter((other) => other !== id);
-
-    Duplicates.postMark("not-duplicate", id, others, () => {
-        // The archive leaves its group. If that leaves a single archive, the group goes
-        (others.length > 1 ? Duplicates.dt.row(row) : group).remove().draw(false);
-    });
+    const others = row.siblings().map((_, other) => other.dataset.id).get();
+    Duplicates.postMark("not-duplicate", row.attr("data-id"), others, () => Duplicates.removeRows(row));
 };
 
 Duplicates.undoMark = function (event) {
@@ -290,6 +243,7 @@ Duplicates.undoMark = function (event) {
 };
 
 Duplicates.deleteArchive = function (event) {
+    const row = $(event.currentTarget).closest("tr");
     LRR.showPopUp({
         text: I18N.ConfirmArchiveDeletion,
         icon: "warning",
@@ -300,8 +254,7 @@ Duplicates.deleteArchive = function (event) {
         confirmButtonColor: "#d33",
     }).then((result) => {
         if (result.isConfirmed) {
-            let archiveId = $(event.currentTarget).attr("data-id");
-            Server.deleteArchive(archiveId, () => { Duplicates.dt.row($(event.currentTarget).parents("tr")).remove().draw(); });
+            Server.deleteArchive(row.attr("data-id"), () => Duplicates.removeRows(row));
         }
     });
 };
@@ -317,14 +270,8 @@ Duplicates.deleteArchives = function () {
         confirmButtonColor: "#d33",
     }).then((result) => {
         if (result.isConfirmed) {
-            $("table tbody tr").each(function () {
-                const row = $(this);
-                const isChecked = row.find(".form-check-input").is(":checked");
-                const dataId = row.find(".delete-archive").attr("data-id");
-
-                if (isChecked && dataId) {
-                    Server.deleteArchive(dataId, () => { Duplicates.dt.row(row).remove().draw(); });
-                }
+            $(".dupe-group tr[data-id]").has(".form-check-input:checked").each((_, row) => {
+                Server.deleteArchive(row.dataset.id, () => Duplicates.removeRows($(row)));
             });
         }
     });

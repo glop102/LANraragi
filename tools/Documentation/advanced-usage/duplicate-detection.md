@@ -14,7 +14,9 @@ Once dupes have been found, you can automatically keep the better file using a f
 To use it, adjust the settings if needed, start a scan by clicking "Start searching for duplicates", and wait for the scan to conclude.  
 The page shows the scan's progress while it runs, and a summary of the last scan once it's done.  
 
-If any groups of potential duplicates were found, they'll be listed in the UI. You can then apply a blanket decision on every group, or look at them on a case-by-case basis.  
+Each group of potential duplicates is listed in its own table. Tick the archives to delete, or pick a rule to tick every archive except the one it keeps in each group, then click "Mass Delete". You can also delete archives one at a time.  
+
+Deleting or marking archives updates the page without reloading it: the archive leaves its group, and a group with a single archive left goes. Groups are rebuilt when you reload the page.  
 
 ## How it works
 
