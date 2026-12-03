@@ -2,7 +2,8 @@ package LANraragi::Model::Duplicates;
 
 # Library-wide duplicate detection using perceptual hashes of every page of each archive.
 # The hashing/matching math lives in LANraragi::Utils::Duplicates; this module deals with
-# reading archives, caching hashes in Redis, parallelism, progress reporting and scan settings.
+# reading archives, caching hashes in Redis, parallelism, progress reporting, scan settings, and
+# storing the duplicate pairs found and the pairs the user marked as not duplicates.
 
 use v5.36;
 
@@ -30,9 +31,13 @@ use LANraragi::Utils::Duplicates qw(
 use constant IS_UNIX => ( $Config{osname} ne 'MSWin32' );
 
 # Keys in the config database
-use constant HASHES_KEY   => "LRR_DUPLICATE_HASHES";      # archive id => serialized page hashes
-use constant GROUPS_KEY   => "LRR_DUPLICATE_GROUPS";      # group key => JSON array of archive ids
-use constant LASTSCAN_KEY => "LRR_DUPLICATE_LASTSCAN";    # JSON summary of the last finished scan
+use constant HASHES_KEY     => "LRR_DUPLICATE_HASHES";        # archive id => serialized page hashes
+use constant DUPLICATES_KEY => "LRR_DUPLICATE_DUPLICATES";    # set of "idA,idB" (idA lt idB): the last scan's duplicate pairs
+use constant LASTSCAN_KEY   => "LRR_DUPLICATE_LASTSCAN";      # JSON summary of the last finished scan
+use constant OLD_GROUPS_KEY => "LRR_DUPLICATE_GROUPS";        # groups stored by older versions, deleted by the next scan
+
+# Pairs the user marked, by kind of mark: the set of "idA,idB" they're stored in
+use constant MARK_KEYS => { "not-duplicate" => "LRR_DUPLICATE_NOT_DUPLICATE" };
 
 use constant SETTINGS_LIMITS => {
     threshold => [ 0,  10 ],
@@ -59,12 +64,63 @@ sub get_last_scan () {
     return $json ? decode_json($json) : undef;
 }
 
-sub _save_groups ( $redis_cfg, $groups ) {
-    $redis_cfg->del(GROUPS_KEY);
-    for my $group (@$groups) {
-        my $key = join '', map { substr( $_, 0, 10 ) } @$group;
-        $redis_cfg->hset( GROUPS_KEY, "dupgp_$key", encode_json($group) );
-    }
+# Duplicate groups to show: sorted arrayrefs of archive IDs, built from the last scan's duplicate pairs.
+# Pairs marked as not duplicates are left out, and so are pairs with an archive deleted since: a group
+# is held together by its pairs, so they'd still group archives that were only linked through it.
+sub get_groups () {
+    my $redis_cfg = LANraragi::Model::Config->get_redis_config;
+    my @pairs     = map { [ split /,/ ] } $redis_cfg->sdiff( DUPLICATES_KEY, MARK_KEYS->{"not-duplicate"} );
+    $redis_cfg->quit;
+
+    my $redis = LANraragi::Model::Config->get_redis;
+    my %exists;
+    $exists{$_} //= $redis->exists($_) for map { @$_ } @pairs;
+    $redis->quit;
+
+    return groups_from_relations( [ grep { $exists{ $_->[0] } && $exists{ $_->[1] } } @pairs ] );
+}
+
+# Forget the last scan's results. Page hashes and marked pairs are kept.
+sub clear_results () {
+    my $redis = LANraragi::Model::Config->get_redis_config;
+    $redis->del( DUPLICATES_KEY, OLD_GROUPS_KEY );
+    $redis->quit;
+}
+
+# Store a scan's duplicate pairs (from find_relations), replacing the previous ones in one transaction,
+# and drop the groups of older versions.
+sub _save_results ( $redis_cfg, $duplicates ) {
+    $redis_cfg->multi;
+    $redis_cfg->del( DUPLICATES_KEY, OLD_GROUPS_KEY );
+    $redis_cfg->sadd( DUPLICATES_KEY, map { join( ",", @$_ ) } @$duplicates ) if @$duplicates;
+    $redis_cfg->exec;
+}
+
+# What a mark of $id against $other is stored as. Duplicates go both ways, so their pair is sorted.
+sub _mark ( $id, $other ) {
+    return join( ",", sort $id, $other );
+}
+
+# Mark $id as not a duplicate of each of @others ($kind is a key of MARK_KEYS). Scans still find the
+# pairs, but they're left out of the results until the mark is undone.
+sub mark ( $kind, $id, @others ) {
+    my $redis = LANraragi::Model::Config->get_redis_config;
+    $redis->sadd( MARK_KEYS->{$kind}, map { _mark( $id, $_ ) } @others );
+    $redis->quit;
+}
+
+sub unmark ( $kind, $id, @others ) {
+    my $redis = LANraragi::Model::Config->get_redis_config;
+    $redis->srem( MARK_KEYS->{$kind}, map { _mark( $id, $_ ) } @others );
+    $redis->quit;
+}
+
+# The marked pairs of a kind, as [ idA, idB ], sorted.
+sub get_marks ($kind) {
+    my $redis = LANraragi::Model::Config->get_redis_config;
+    my @marks = sort $redis->smembers( MARK_KEYS->{$kind} );
+    $redis->quit;
+    return [ map { [ split /,/ ] } @marks ];
 }
 
 # Hash every page of an archive. Returns the serialized entry to store.
@@ -124,7 +180,7 @@ sub _hash_and_store ($id) {
     return "";
 }
 
-# Run a full scan with the given settings (see sanitize_settings), and replace the stored duplicate groups
+# Run a full scan with the given settings (see sanitize_settings), and replace the stored duplicate pairs
 # and the summary of the last scan. $job is the Minion job, which gets the scan's progress as notes.
 sub scan ( $job, %settings ) {
 
@@ -212,8 +268,7 @@ sub scan ( $job, %settings ) {
     );
 
     # Phase 3: save results, replacing the previous scan's
-    my $groups = groups_from_relations($duplicates);
-    _save_groups( $redis_cfg, $groups );
+    _save_results( $redis_cfg, $duplicates );
 
     my %summary = (
         finished_at       => time,
@@ -225,8 +280,8 @@ sub scan ( $job, %settings ) {
     $redis_cfg->set( LASTSCAN_KEY, encode_json( \%summary ) );
     $redis_cfg->quit;
 
-    $logger->info( sprintf "Duplicate scan done in %.1fs: %d groups from %d archives (%d read, %d of them failed)",
-        time - $start, scalar @$groups, scalar @ids, scalar @todo, $failed );
+    $logger->info( sprintf "Duplicate scan done in %.1fs: %d duplicate pairs from %d archives (%d read, %d of them failed)",
+        time - $start, scalar @$duplicates, scalar @ids, scalar @todo, $failed );
 }
 
 1;

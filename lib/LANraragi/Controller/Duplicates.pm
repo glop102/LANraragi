@@ -1,76 +1,38 @@
 package LANraragi::Controller::Duplicates;
-use Mojo::Base 'Mojolicious::Controller';
+use Mojo::Base 'Mojolicious::Controller', -signatures;
 use utf8;
-use URI::Escape;
-use Redis;
 use POSIX qw(strftime);
-use Encode;
-
-use Mojo::JSON qw(decode_json encode_json);
 
 use LANraragi::Utils::Redis    qw(redis_decode);
 use LANraragi::Utils::Generic  qw(generate_themes_header);
 use LANraragi::Model::Duplicates;
 
-# Go through the archives in the content directory and build the template at the end.
-sub index {
-
-    my $self      = shift;
-    my $redis_cfg = $self->LRR_CONF->get_redis_config;
-    my $redis     = $self->LRR_CONF->get_redis;
+# Build the duplicates page: settings, the last scan's summary, its duplicate groups
+# and the pairs the user marked as not duplicates.
+sub index ($self) {
 
     if ( $self->req->param('delete') ) {
         $self->LRR_LOGGER->debug("Cleared all detected duplicates!");
-        $redis_cfg->del("LRR_DUPLICATE_GROUPS");
+        LANraragi::Model::Duplicates::clear_results();
     }
 
-    my %duplicate_groups = $redis_cfg->hgetall("LRR_DUPLICATE_GROUPS");
-    my @duplicates;
+    my $redis = $self->LRR_CONF->get_redis;
 
-    foreach my $key ( keys %duplicate_groups ) {
+    # What the page shows of an archive. One that's gone only has its ID.
+    my $archive = sub ($id) {
+        my %arc = $redis->hgetall($id);
+        return { arcid => $id, title => $id } unless %arc;
 
-        # Decode the JSON-encoded array of IDs
-        my $deserialized = decode_json( $duplicate_groups{$key} );
-        my @ids          = @{$deserialized};
-
-        my @archives;
-        foreach my $id (@ids) {
-            my %archive = $redis->hgetall($id);
-
-            my ( $name, $title, $tags ) = @archive{qw(name title tags)};
-            ( $_ = redis_decode($_) ) for ( $name, $title, $tags );
-
-            # Check if archive still exists
-            if (%archive) {
-                $archive{'arcid'}     = $id;
-                $archive{'group_key'} = $key;
-                $archive{'name'}      = $name;
-                $archive{'title'}     = $title;
-                $archive{'tags'}      = $tags;
-
-                if ( $tags =~ /date_added:(\d+)/ ) {
-                    $archive{'date_added'} = strftime( "%Y-%m-%d %H:%M:%S", localtime($1) );
-                }
-
-                push @archives, \%archive;
-            } else {
-
-                # if dup size of group less than 2, its not a group anymore
-                if ( scalar @ids <= 2 ) {
-                    my $size = scalar @ids;
-                    $self->LRR_LOGGER->debug("group $key: too small ($size) - removing key");
-                    $redis_cfg->hdel( "LRR_DUPLICATE_GROUPS", $key );
-                } else {
-
-                    # archive vanished -> remove from dupes
-                    @ids = grep { $_ ne $id } @ids;
-                    $self->LRR_LOGGER->debug("group $key: archive $id vanished - removing from group");
-                    $redis_cfg->hset( "LRR_DUPLICATE_GROUPS", $key, encode_json( \@ids ) );
-                }
-            }
+        $arc{$_} = redis_decode( $arc{$_} ) for qw(name title tags);
+        $arc{arcid} = $id;
+        if ( $arc{tags} =~ /date_added:(\d+)/ ) {
+            $arc{date_added} = strftime( "%Y-%m-%d %H:%M:%S", localtime($1) );
         }
-        push @duplicates, \@archives;
-    }
+        return \%arc;
+    };
+
+    my @duplicates    = map { [ map { $archive->($_) } @$_ ] } @{ LANraragi::Model::Duplicates::get_groups() };
+    my @not_duplicate = map { [ map { $archive->($_) } @$_ ] } @{ LANraragi::Model::Duplicates::get_marks("not-duplicate") };
 
     $redis->quit();
 
@@ -80,13 +42,30 @@ sub index {
     }
 
     $self->render(
-        template   => "duplicates",
-        title      => $self->LRR_CONF->get_htmltitle,
-        duplicates => \@duplicates,
-        last_scan  => $last_scan,
-        defaults   => { LANraragi::Utils::Duplicates::default_settings() },
-        csshead    => generate_themes_header($self)
+        template      => "duplicates",
+        title         => $self->LRR_CONF->get_htmltitle,
+        duplicates    => \@duplicates,
+        not_duplicate => \@not_duplicate,
+        last_scan     => $last_scan,
+        defaults      => { LANraragi::Utils::Duplicates::default_settings() },
+        csshead       => generate_themes_header($self)
     );
+}
+
+# Mark archive "a" against each archive "b", or undo those marks (the route says which, and the kind of mark).
+sub mark ($self) {
+    my ( $id, @others ) = ( $self->req->param('a'), @{ $self->req->every_param('b') } );
+
+    # IDs end up in the page as they are
+    return $self->render( json => { success => 0, error => "No valid archive pair given." } )
+      if !@others || grep { !defined || !/^[0-9a-f]{40}$/ } $id, @others;
+
+    my ( $kind, $undo ) = ( $self->stash('kind'), $self->stash('undo') );
+    if   ($undo) { LANraragi::Model::Duplicates::unmark( $kind, $id, @others ) }
+    else         { LANraragi::Model::Duplicates::mark( $kind, $id, @others ) }
+
+    $self->LRR_LOGGER->info( "Duplicate detection: " . ( $undo ? "undid" : "marked" ) . " $kind for $id and @others" );
+    $self->render( json => { success => 1 } );
 }
 
 1;

@@ -32,6 +32,10 @@ A few things are skipped automatically:
 * Pages that show up in more than 10 archives, such as scanlator credit pages or recurring templates.  
 * CBW (web) archives, to avoid downloading their pages from remote servers.  
 
+## Marking false positives
+
+Use "Not a duplicate" on an archive to never group it with the rest of its group again. Marked pairs are remembered across scans, and listed at the top of the page so you can undo them.  
+
 ## Settings
 
 | Setting | Default | Description |

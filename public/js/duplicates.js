@@ -20,6 +20,8 @@ Duplicates.initializeAll = function () {
     $(document).on("click.clear-duplicates", ".clear-duplicates", () => { window.location.href = new LRR.ApiURL("/duplicates?delete=1"); });
     $(document).on("click.delete-archive", ".delete-archive", Duplicates.deleteArchive);
     $(document).on("click.delete-selected", ".delete-selected", Duplicates.deleteArchives);
+    $(document).on("click.not-duplicate", ".not-duplicate", Duplicates.markNotDuplicate);
+    $(document).on("click.undo-mark", ".undo-mark", Duplicates.undoMark);
 
     let dupeMinionJob = localStorage.getItem("dupeMinionJob");
     if (dupeMinionJob !== null) {
@@ -249,6 +251,42 @@ Duplicates.conditionChange = function (event) {
                 break;
         };
     });
+};
+
+/**
+ * Marks an archive against others, or undoes it.
+ * @param {string} action "not-duplicate" to mark, "not-duplicate/undo" to undo
+ * @param {string} id The archive
+ * @param {string[]} others The archives it's marked against
+ * @param {function} callback Called once the server has done it
+ */
+Duplicates.postMark = function (action, id, others, callback) {
+    const params = [`a=${id}`, ...others.map((other) => `b=${other}`)].join("&");
+    Server.callAPI(`/duplicates/${action}?${params}`, "POST", null, I18N.GenericReponseError, callback);
+};
+
+/**
+ * Never group the clicked archive with the rest of its group again.
+ */
+Duplicates.markNotDuplicate = function (event) {
+    const row = $(event.currentTarget).closest("tr");
+    const id = row.attr("data-id");
+
+    // The rows of its group, on every page of the table
+    const key = Duplicates.dt.row(row).data()[0];
+    const group = Duplicates.dt.rows((_, data) => data[0] === key);
+    const others = group.nodes().toArray().map((other) => other.dataset.id).filter((other) => other !== id);
+
+    Duplicates.postMark("not-duplicate", id, others, () => {
+        // The archive leaves its group. If that leaves a single archive, the group goes
+        (others.length > 1 ? Duplicates.dt.row(row) : group).remove().draw(false);
+    });
+};
+
+Duplicates.undoMark = function (event) {
+    const { kind, a, b } = event.currentTarget.dataset;
+    // Undoing can join groups again, which only the server can work out
+    Duplicates.postMark(`${kind}/undo`, a, [b], () => window.location.reload());
 };
 
 Duplicates.deleteArchive = function (event) {
