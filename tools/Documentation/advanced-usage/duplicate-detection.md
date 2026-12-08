@@ -11,7 +11,8 @@ Duplicate Detection is available through the shorcut link at the top of the Inde
 This feature looks at archives across your database to try and find duplicates by comparing what their pages look like.  
 Once dupes have been found, you can automatically keep the better file using a few preset rules looking at archive size/date.  
 
-To use it, first start a scan by clicking "Start searching for duplicates", and wait for the scan to conclude. The page shows its progress while it runs.  
+To use it, adjust the settings if needed, start a scan by clicking "Start searching for duplicates", and wait for the scan to conclude.  
+The page shows the scan's progress while it runs, and a summary of the last scan once it's done.  
 
 Each group of potential duplicates is listed in its own table. Tick the archives to delete, or pick a rule to tick every archive except the one it keeps in each group, then click "Mass Delete". You can also delete archives one at a time.  
 
@@ -32,6 +33,13 @@ A few things are skipped automatically:
 * Blank or nearly uniform pages, which would otherwise match each other.  
 * Pages that show up in more than 10 archives, such as scanlator credit pages or recurring templates.  
 * CBW (web) archives, to avoid downloading their pages from remote servers.  
+
+## Settings
+
+| Setting | Default | Description |
+| --- | --- | --- |
+| Max difference | 6 | How many of the 64 fingerprint bits can differ for two pages to count as the same image, from 0 to 6. 0 only matches identical-looking pages. Higher values find more copies but also more false positives, and make the comparison step slower. |
+| Coverage | 80% | Share of each archive's pages that must be found in the other archive for the two to count as duplicates. |
 
 {% hint style="info" %}
 If you want a different duplicate detector on Windows, consider using the one built into [LRReader](./external-readers.md).

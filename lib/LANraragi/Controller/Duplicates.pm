@@ -10,6 +10,7 @@ use Mojo::JSON qw(decode_json encode_json);
 
 use LANraragi::Utils::Redis    qw(redis_decode);
 use LANraragi::Utils::Generic  qw(generate_themes_header);
+use LANraragi::Model::Duplicates;
 
 # Go through the archives in the content directory and build the template at the end.
 sub index {
@@ -77,10 +78,17 @@ sub index {
     # Perl hashes come back in a random order: sort the groups by the title of their first archive
     @duplicates = sort { lc $a->[0]{title} cmp lc $b->[0]{title} } @duplicates;
 
+    my $last_scan = LANraragi::Model::Duplicates::get_last_scan();
+    if ($last_scan) {
+        $last_scan->{finished_at_str} = strftime( "%Y-%m-%d %H:%M:%S", localtime( $last_scan->{finished_at} ) );
+    }
+
     $self->render(
         template   => "duplicates",
         title      => $self->LRR_CONF->get_htmltitle,
         duplicates => \@duplicates,
+        last_scan  => $last_scan,
+        defaults   => { LANraragi::Utils::Duplicates::default_settings() },
         csshead    => generate_themes_header($self)
     );
 }
