@@ -13,7 +13,9 @@ Once dupes have been found, you can automatically keep the better file using a f
 
 To use it, first start a scan by clicking "Search for duplicates", and wait for the scan to conclude.  
 
-If any groups of potential duplicates were found, they'll be listed in the UI. You can then apply a blanket decision on every group, or look at them on a case-by-case basis.  
+Each group of potential duplicates is listed in its own table. Tick the archives to delete, or pick a rule to tick every archive except the one it keeps in each group, then click "Mass Delete". You can also delete archives one at a time.  
+
+Deleting archives updates the page without reloading it: the archive leaves its group, and a group with a single archive left goes. Groups are rebuilt when you reload the page.  
 
 {% hint style="info" %}
 If you want a more powerful duplicate detector on Windows, consider using the one built into [LRReader](./external-readers.md).
