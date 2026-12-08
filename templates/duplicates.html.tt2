@@ -70,6 +70,18 @@
     .dupe-action {
         width: 160px;
     }
+
+    .dupe-settings {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 16px;
+    }
+
+    .dupe-settings input {
+        width: 60px;
+        margin-left: 4px;
+    }
 </style>
 
 [%# Archive title linking to the reader, with its thumbnail as a tooltip (buildImageTooltip shows the <div> after the link) %]
@@ -85,6 +97,10 @@
 <body>
 	<div class='ido' style='text-align:center; overflow-x:auto;'>
 		<h2 class="ih" style="text-align:center">[% c.lh("Duplicate Detection") %]</h2>
+
+        [% IF last_scan %]
+        <p id="last-scan">[% c.lh("Last scan: [_1] ([_2] seconds). [_3] newly read, [_4] failed, [_5] with no usable pages.", last_scan.finished_at_str, last_scan.duration, last_scan.archives_hashed, last_scan.archives_failed, last_scan.archives_no_pages) %]</p>
+        [% END %]
 
         [% IF duplicates.size %]
         <!-- Dupes were found, we can just clear the localStorage pref if it was still there -->
@@ -172,6 +188,17 @@
             [% c.lh("Every page of every archive is compared by how it looks, so re-encoded or resized copies are found too.") %]<br>
             [% c.lh("Page fingerprints are saved, so later scans only need to read new archives. The first scan reads your whole library and can take a while.") %]<br>
         </p>
+        <br>
+        <div id="dupe-settings" class="dupe-settings">
+            <label title="[% c.lh("How different two pages can be and still count as the same image. 0 means identical, higher values find more copies but also more false positives.") %]">
+                [% c.lh("Max difference (bits, 0-6)") %]
+                <input type="number" class="stdinput" id="dupe-threshold" autocomplete="off" min="0" max="6" value="[% defaults.threshold %]">
+            </label>
+            <label title="[% c.lh("Share of each archive's pages that must be found in the other archive for the two to count as duplicates.") %]">
+                [% c.lh("Coverage (%, 50-100)") %]
+                <input type="number" class="stdinput" id="dupe-coverage" autocomplete="off" min="50" max="100" value="[% defaults.coverage %]">
+            </label>
+        </div>
         <br>
         <div id="nodupes" style="display:none">
             <i class='fa fa-3x fa-check-circle' style='margin-top:8px'></i>

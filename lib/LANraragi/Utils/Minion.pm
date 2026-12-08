@@ -279,14 +279,14 @@ sub add_tasks {
 
     $minion->add_task(
         find_duplicates => sub {
-            my ($job) = @_;
+            my ( $job, $threshold, $coverage ) = @_;
 
             # Scans share their Redis keys, so only one runs at a time. Released when the task ends;
             # the expiry only matters if the worker dies mid-scan.
             my $guard = $job->minion->guard( 'find_duplicates', 86400 )
               or return $job->fail("A duplicate scan is already running.");
 
-            LANraragi::Model::Duplicates::scan($job);
+            LANraragi::Model::Duplicates::scan( $job, threshold => $threshold, coverage => $coverage );
 
             $job->finish( {} );
         }

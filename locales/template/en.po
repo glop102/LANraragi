@@ -2055,6 +2055,9 @@ msgstr "Searching for duplicates..."
 msgid "No duplicates found!"
 msgstr "No duplicates found!"
 
+msgid "Last scan: %1 (%2 seconds). %3 newly read, %4 failed, %5 with no usable pages."
+msgstr "Last scan: %1 (%2 seconds). %3 newly read, %4 failed, %5 with no usable pages."
+
 msgid "Delete every ticked archive, in every group"
 msgstr "Delete every ticked archive, in every group"
 
@@ -2066,5 +2069,17 @@ msgstr "Every page of every archive is compared by how it looks, so re-encoded o
 
 msgid "Page fingerprints are saved, so later scans only need to read new archives. The first scan reads your whole library and can take a while."
 msgstr "Page fingerprints are saved, so later scans only need to read new archives. The first scan reads your whole library and can take a while."
+
+msgid "How different two pages can be and still count as the same image. 0 means identical, higher values find more copies but also more false positives."
+msgstr "How different two pages can be and still count as the same image. 0 means identical, higher values find more copies but also more false positives."
+
+msgid "Max difference (bits, 0-6)"
+msgstr "Max difference (bits, 0-6)"
+
+msgid "Share of each archive's pages that must be found in the other archive for the two to count as duplicates."
+msgstr "Share of each archive's pages that must be found in the other archive for the two to count as duplicates."
+
+msgid "Coverage (%, 50-100)"
+msgstr "Coverage (%, 50-100)"
 
 # ------End of Duplicates.html.tt2------
